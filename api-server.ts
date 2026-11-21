@@ -20,7 +20,7 @@ import { buildProductionPublicSummary } from "./src/production.js";
 import { ServiceRegistry } from "./src/registry.js";
 import { ConsumerParticipationRegistry } from "./src/consumer.js";
 import { TruthPassTools } from "./src/tools/truthpass-tools.js";
-import { TrustedIssuerKeyRegistry, type TrustedIssuerPublicKey } from "./src/security/evidence-signatures.js";
+import { InMemoryReplayGuard, TrustedIssuerKeyRegistry, type TrustedIssuerPublicKey } from "./src/security/evidence-signatures.js";
 import { resolveStaticFilePath } from "./src/static-path.js";
 import {
   createPostgresReplayGuard,
@@ -757,8 +757,8 @@ if (!inspectionEvidence) throw new Error(`批次 ${BATCH_ID} 没有可用检测�
 const trustedIssuerKeys = new TrustedIssuerKeyRegistry(
   JSON.parse(process.env.TRUTHPASS_TRUSTED_ISSUER_KEYS ?? "[]") as TrustedIssuerPublicKey[],
 );
-const enterprisePilotStore = new EnterprisePilotStore({ resolveTrustedKey: trustedIssuerKeys.resolve });
-const replayGuard = persistenceEnabled() ? createPostgresReplayGuard() : undefined;
+const replayGuard = persistenceEnabled() ? createPostgresReplayGuard() : new InMemoryReplayGuard();
+const enterprisePilotStore = new EnterprisePilotStore({ resolveTrustedKey: trustedIssuerKeys.resolve, replayGuard });
 const inspectionTools = new TruthPassTools(repository, "inspection", trustedIssuerKeys.resolve, true, replayGuard);
 
 const policy = getPolicySnapshot(
@@ -2454,7 +2454,7 @@ async function callCustomerModel(systemPrompt: string, userPrompt: string, sourc
     lines: [],
     status: "deterministic_fallback",
     runtimeStatus: "fallback",
-    dataMode: "demo/synthetic",
+    dataMode: contract?.dataMode ?? "demo/synthetic",
     sources,
     safety: { status: "fallback", citations: [], reasons: ["provider_not_configured"] },
   };
@@ -2602,7 +2602,7 @@ async function callCustomerModel(systemPrompt: string, userPrompt: string, sourc
         modelUsed: candidate.model,
         providerResponseStatus,
         runtimeStatus,
-        dataMode: "demo/synthetic",
+        dataMode: safetyContract.dataMode,
         sources,
         evidenceIds: safety.citations.filter((item) => safetyContract.evidenceIds.includes(item)),
         safety: { status: "accepted", citations: safety.citations, reasons: [] },
@@ -2635,7 +2635,7 @@ async function callCustomerModel(systemPrompt: string, userPrompt: string, sourc
     providerIssue,
     providerResponseStatus,
     runtimeStatus,
-    dataMode: "demo/synthetic",
+    dataMode: contract?.dataMode ?? "demo/synthetic",
     sources,
     safety: { status: "rejected", citations: [], reasons: ["model_output_rejected_or_unavailable"] },
   };
@@ -3043,6 +3043,56 @@ async function consumerChatWithSlot(req: IncomingMessage, batchId: string, quest
     return;
   }
 
+  const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+  const externalPublication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+  if (!demoBatchFor(batchId) && externalPublication?.status === "published" && externalPublication.dataMode === "external") {
+    // Keep the consumer SSE entry point on the same model and safety path as
+    // the JSON Agent API. Previously this branch built a deterministic answer
+    // directly, which meant a published external batch could never exercise
+    // the configured provider from the normal consumer UI.
+    const unified = await runUnifiedAgentQuery(batchId, question, traceId, locale);
+    const runtimeStatus = unified.runtimeStatus;
+    const replyStatus: ChatServiceStatus = unified.modelAssisted
+      ? "model_assisted"
+      : runtimeStatus === "rate_limited"
+        ? "rate_limited"
+        : runtimeStatus === "unavailable" || runtimeStatus === "unauthorized" || runtimeStatus === "billing_required"
+          ? "provider_unavailable"
+          : "deterministic_fallback";
+    const reply: ChatReplyResult = {
+      lines: [{ cls: unified.modelAssisted ? "plain" : "disclaimer", text: unified.answer }],
+      status: replyStatus,
+      fallbackApplied: !unified.modelAssisted,
+      runtimeStatus,
+      dataMode: "external",
+      providerUsed: unified.model.provider,
+      modelUsed: unified.model.model,
+      providerIssue: unified.providerIssue ?? undefined,
+      providerResponseStatus: unified.providerResponseStatus ?? undefined,
+      verifierStatus: String(unified.pipelineDetail.verifier.status),
+      verifierReasons: unified.pipelineDetail.verifier.reasons,
+      evidenceIds: unified.evidenceIds,
+      sources: unified.evidenceIds,
+      chainContext: unified.chainContext ?? undefined,
+      safety: {
+        status: unified.validationStatus,
+        citations: unified.citations,
+        reasons: unified.validationReasons,
+      },
+    };
+    await streamChatWithReply(res, "consumer_evidence", [], Promise.resolve(reply), {
+      batchId,
+      tenantId: publicTenantId,
+      productId: externalPublication.productId,
+      traceId,
+      dataMode: "external",
+      contextMode: "external_production",
+      contextSource: "enterprise_publication",
+      contextRevision: 1,
+      syncedAt: externalPublication.publishedAt,
+    });
+    return;
+  }
   const b = demoBatchFor(batchId);
   if (!b) {
     streamChat(res, "consumer_query", [{ cls: "disclaimer", text: english ? `Conclusion: I cannot determine batch ${batchId} yet. Evidence: This batch has no registered evidence; source: batch_lookup. Uncertainty: I will not substitute data from another batch. Next step: Check the batch ID or ask a human to register the evidence.` : "结论：暂时不能判断批次 " + batchId + "。依据：当前批次没有已登记证据；来源：batch_lookup。不确定：不会用其他批次的数据代替。下一步：请核对批次号，或转人工登记证据。" }], {
@@ -3458,6 +3508,59 @@ async function loadAgentAuditRun(tenantId: string, runId: string): Promise<Recor
 }
 
 async function runPublicAgentCollaboration(batchId: string, question: string, tenantId = "demo"): Promise<Record<string, unknown>> {
+  // Published enterprise batches are the same public Agent surface as the
+  // demo fixtures. Resolve the tenant explicitly before falling back to the
+  // in-process repository so an external batch never gets replaced by demo
+  // data with the same batch id.
+  const publicTenantId = tenantId === "demo"
+    ? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo")
+    : tenantId;
+  const publication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+  if (publication && publication.status === "published" && publication.dataMode === "external") {
+    const external = await enterprisePilotStore.evidenceCard(publicTenantId, batchId, question, `public-${Date.now()}`);
+    const verification = external.verification;
+    const card = external.card;
+    const reportHash = evidenceHash(JSON.stringify({ batchId, question, verification, card }));
+    const auditRun = {
+      schemaVersion: "truthpass.agent.audit.v2",
+      runId: reportHash,
+      verifierVersion: verification.verifierVersion,
+      tenantId: publicTenantId,
+      batchId,
+      question,
+      dataMode: "external" as const,
+      createdAt: new Date().toISOString(),
+      records: [{ role: "consumer", inputEvidenceIds: card.evidenceIds, citedEvidenceIds: card.evidenceIds, outputStatus: "fact_selection_validated", writeBoundary: "read_only_analysis" }],
+      finalDecisionSource: "deterministic_verifier",
+    };
+    agentAuditRuns.set(reportHash, auditRun);
+    await persistAgentAuditRun(reportHash, publicTenantId, auditRun);
+    return {
+      schemaVersion: "truthpass.agent.collaboration.v1",
+      batchId,
+      question,
+      agentMode: "deterministic_fallback",
+      dataMode: "external",
+      contextMode: "external_production",
+      contextSource: "enterprise_publication",
+      verifierVersion: verification.verifierVersion,
+      agentAudit: auditRun,
+      writePlan: {
+        status: "pending_wallet_signature",
+        action: "verification",
+        eventName: "VerificationRecorded",
+        requiredRole: "VERIFIER_ROLE",
+        evidenceRoot: verification.evidenceRoot,
+        reportHash,
+        nextAction: "如需进一步写链，请由授权机构钱包签名并回读 receipt。",
+      },
+      verification,
+      evidenceCard: card,
+      selectedFacts: card.facts,
+      analyses: { consumer: { schemaVersion: "agent.output.v1", role: "consumer", batchId, findings: card.facts.map((fact, index) => ({ code: `fact_${index + 1}`, summary: fact, sourceIds: card.evidenceIds })) } },
+      publication: { publicationId: publication.publicationId, evidenceRoot: publication.evidenceRoot, publishedAt: publication.publishedAt },
+    };
+  }
   const batch = repository.getBatch(batchId);
   if (!batch) {
     const rice = RICE_BATCHES[batchId];
@@ -3706,6 +3809,36 @@ async function mcpInspectBatch(batchId: string, traceId: string) {
     },
     };
   }
+  const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+  const publication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+  if (publication && publication.status === "published" && publication.dataMode === "external") {
+    const evidence = await enterprisePilotStore.listEvidence(publicTenantId, batchId);
+    return {
+      schemaVersion: "truthpass.cli.inspect.v1",
+      command: "inspect",
+      batchId,
+      traceId,
+      dataMode: "external" as const,
+      stages: [
+        { name: "读取已发布批次", status: "completed", detail: "已加载 external 企业发布证据" },
+        { name: "确定性验收", status: "completed", detail: publication.verification.status },
+        { name: "链上锚定计划", status: "pending", detail: "真实写链仍需外部钱包签名并回读 receipt" },
+      ],
+      verification: {
+        schemaVersion: "truthpass.cli.verification.v1",
+        command: "verify",
+        batchId,
+        status: publication.verification.status === "accepted_with_scope" ? "accepted" : publication.verification.status,
+        dataClass: "external" as const,
+        policy: { id: "fish-oil-quality", version: "v1" },
+        assessment: { status: publication.verification.status, reasons: publication.verification.reasons },
+        reasons: publication.verification.reasons,
+        evidence: evidence.map((item) => ({ evidenceId: item.evidenceId, kind: item.kind, sourceKind: item.sourceKind, status: item.status, dataMode: item.dataMode })),
+        evidenceRoot: publication.evidenceRoot,
+        anchor: { status: "anchor_pending", network: BOT_CHAIN_MAINNET.network, submitted: false, chainId: BOT_CHAIN_MAINNET.chainId, contractAddress: BOT_CHAIN_MAINNET.contractAddress },
+      },
+    };
+  }
   if (repository.getBatch(batchId)) {
     const result = await runCliInspect(repository, { ...task, batchId }, { id: policy.policyId, version: policy.version });
     return { ...result, traceId, dataMode: result.verification.dataClass };
@@ -3801,6 +3934,97 @@ function searchBatchKnowledge(batchId: string, query = ""): AgentSearchHit[] {
 
 async function runUnifiedAgentQuery(batchId: string, question: string, traceId: string, locale: "zh" | "en" = "zh") {
   const batch = demoBatchFor(batchId);
+  const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+  const publication = !batch ? await enterprisePilotStore.getPublication(publicTenantId, batchId) : undefined;
+  if (!batch && publication?.status === "published" && publication.dataMode === "external") {
+    const collaboration = await runPublicAgentCollaboration(batchId, question, publicTenantId);
+    const card = collaboration.evidenceCard as Record<string, unknown>;
+    const verification = collaboration.verification as Record<string, unknown>;
+    const evidenceIds = Array.isArray(card.evidenceIds) ? card.evidenceIds.filter((item): item is string => typeof item === "string") : [];
+    const facts = Array.isArray(card.facts) ? card.facts.filter((item): item is string => typeof item === "string") : [];
+    const uncertainties = Array.isArray(card.uncertainties) ? card.uncertainties.filter((item): item is string => typeof item === "string") : [];
+    const nextActions = Array.isArray(card.nextActions) ? card.nextActions.filter((item): item is string => typeof item === "string") : [];
+    const verifierStatus = String(verification.status ?? "review");
+    const chainContext = isChainStatusQuestion(question) ? await buildChainQueryContext(batchId) : undefined;
+    const deterministicAnswer = `结论：${String(card.headline ?? "当前批次需要按已发布证据继续复核")}。依据：${facts.slice(0, 3).join("；") || "当前批次已发布证据卡"}。不确定：${uncertainties.join("；") || "请结合证据卡逐项核对"}。下一步：${nextActions.join("；") || "查看证据来源并联系发布方"}。`;
+    const modelInput = JSON.stringify({
+      batchId,
+      dataMode: "external",
+      evidenceCard: card,
+      verification: { status: verifierStatus, reasons: verification.reasons ?? [] },
+      chainContext: chainContext ?? null,
+      question,
+    });
+    const modelResult = await callCustomerModel(
+      "你是 TruthPass 的商品专家 Agent。只依据当前 external 批次的已发布证据卡和确定性核验结果回答。严格输出四段短句：结论、依据、不确定、下一步。不能把过程记录说成疗效、认证或绝对安全，不能编造检测值、订单、支付或交易结果。没有证据就明确说不确定。",
+      modelInput,
+      [...evidenceIds, "evidence_card", "deterministic_verifier", "product_policy", ...(chainContext ? ["chain_status"] : [])],
+      {
+        batchId,
+        dataMode: "external",
+        chainContext,
+        verifier: { status: verifierStatus, reasons: Array.isArray(verification.reasons) ? verification.reasons.filter((item): item is string => typeof item === "string") : [] },
+        jev: { decision: verifierStatus === "accepted_with_scope" ? "route_to_rule" : "request_more_evidence", confidence: 1, modelAssisted: false, provider: "deterministic", model: "deterministic-fallback" },
+        evidenceIds,
+        allowedCitations: [...evidenceIds, "evidence_card", "deterministic_verifier", "product_policy", ...(chainContext ? ["chain_status"] : [])],
+        allowedNumbers: modelInput.match(/(?<![A-Za-z])\d+(?:\.\d+)?(?:\s*(?:%|小时|天|mg|g|kg|℃|°C|BOT|元|CNY|USD))?/gi) ?? [],
+      },
+    );
+    const modelAssisted = modelResult.status === "model_assisted";
+    const runtimeStatus = modelResult.runtimeStatus ?? (modelAssisted ? "completed" : "fallback");
+    const validationStatus = modelResult.safety?.status ?? (modelAssisted ? "accepted" : "fallback");
+    const answer = modelResult.lines.length ? modelResult.lines.map((line) => line.text).join(" ") : deterministicAnswer;
+    const finalEvidenceIds = modelResult.evidenceIds?.length ? modelResult.evidenceIds : evidenceIds;
+    const lifecycle = { revision: 1, syncedAt: publication.publishedAt, nextAction: "继续查看公开证据卡" };
+    void expertAgentCore.recordInteraction({
+      traceId,
+      actorType: "consumer",
+      tenantId: publicTenantId,
+      productId: publication.productId,
+      batchId,
+      intent: question,
+      evidenceIds,
+      verifierResult: verifierStatus,
+      responseStatus: "completed",
+      consentScope: "none",
+    }).catch(() => undefined);
+    return {
+      schemaVersion: "truthpass.agent.query.v1",
+      traceId,
+      batchId,
+      tenantId: publicTenantId,
+      productId: publication.productId,
+      dataMode: "external" as const,
+      stages: [
+        { stage: "reading_batch", status: "completed", hitCount: evidenceIds.length },
+        { stage: "retrieval_completed", status: "completed", hitCount: evidenceIds.length },
+        { stage: "verifier_checked", status: verifierStatus, reasons: Array.isArray(verification.reasons) ? verification.reasons : [] },
+        { stage: "jev_routed", status: "request_more_evidence", source: "deterministic", model: "deterministic-fallback", live: false },
+        { stage: "model_completed", status: runtimeStatus, providerIssue: modelResult.providerIssue ?? null, providerResponseStatus: modelResult.providerResponseStatus ?? null },
+      ],
+      retrieval: { query: question, hitCount: evidenceIds.length, hitIds: evidenceIds, hits: [] },
+      expertKnowledge: { source: "truthpass-enterprise-publication", hitCount: 0, hits: [] },
+      answer,
+      citations: modelResult.safety?.citations ?? [],
+      evidenceIds: finalEvidenceIds,
+      model: { status: modelResult.status, provider: modelResult.providerUsed ?? "deterministic", model: modelResult.modelUsed ?? "deterministic-fallback", runtimeStatus, providerIssue: modelResult.providerIssue ?? null, providerResponseStatus: modelResult.providerResponseStatus ?? null },
+      modelAssisted,
+      validationStatus,
+      validationReasons: modelResult.safety?.reasons ?? (modelAssisted ? [] : ["external_publication_deterministic_explanation"]),
+      providerIssue: modelResult.providerIssue ?? null,
+      providerResponseStatus: modelResult.providerResponseStatus ?? null,
+      runtimeStatus,
+      pipelineDetail: {
+        verifier: { status: verifierStatus, reasons: Array.isArray(verification.reasons) ? verification.reasons : [] },
+        jev: { decision: "request_more_evidence", confidence: 1, status: "fallback", provider: "deterministic", model: "deterministic-fallback" },
+        deepseek: { status: modelAssisted ? "completed" : modelResult.status === "provider_unavailable" || modelResult.status === "rate_limited" ? "unavailable" : "fallback" },
+      },
+      lifecycle,
+      chainContext: chainContext ?? null,
+      writeBoundary: { walletRequired: true, submitted: false, nextAction: "如需购买、反馈或上链，请由外部钱包确认。" },
+      publication: collaboration.publication,
+    };
+  }
   if (!batch) throw new Error("BATCH_NOT_FOUND");
   const retrieval = searchBatchKnowledge(batchId, question);
   const tenantId = retrieval[0]?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo");
@@ -3887,7 +4111,11 @@ async function runUnifiedAgentQuery(batchId: string, question: string, traceId: 
 const mcpHttpHandler = createTruthPassMcpHttpHandler({
   origin: () => "*",
   defaultBatchId: BATCH_ID,
-  knownBatch: (batchId) => Boolean(demoBatchFor(batchId) || repository.getBatch(batchId)),
+  knownBatch: async (batchId) => Boolean(
+    demoBatchFor(batchId)
+    || repository.getBatch(batchId)
+    || (await enterprisePilotStore.getPublication(isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo", batchId))?.status === "published",
+  ),
   manifest: (origin) => ({
     schemaVersion: "truthpass.agent.manifest.v1",
     service: "truthpass-integrated-api",
@@ -3917,8 +4145,26 @@ const mcpHttpHandler = createTruthPassMcpHttpHandler({
       traceId,
     };
   },
-  lifecycle: async (batchId, traceId) => ({ ...lifecyclePublicView(batchId), traceId }),
-  searchBatch: async (batchId, query, traceId) => ({ schemaVersion: "truthpass.mcp.search.v1", traceId, batchId, dataMode: "demo/synthetic", hits: searchBatchKnowledge(batchId, query) }),
+  lifecycle: async (batchId, traceId) => {
+    const publication = await enterprisePilotStore.getPublication(isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo", batchId);
+    if (publication?.status === "published" && publication.dataMode === "external") {
+      return { schemaVersion: "truthpass.lifecycle.v1", batchId, contextMode: "external_production", contextSource: "enterprise_publication", contextRevision: 1, syncedAt: publication.publishedAt, dataMode: "external", events: [], simulation: null, nextAction: "继续查看公开证据卡", traceId };
+    }
+    return { ...lifecyclePublicView(batchId), traceId };
+  },
+  searchBatch: async (batchId, query, traceId) => {
+    const publication = await enterprisePilotStore.getPublication(isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo", batchId);
+    if (publication?.status === "published" && publication.dataMode === "external") {
+      const tenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+      const normalizedQuery = (query ?? "").trim().toLowerCase();
+      const records = await enterprisePilotStore.listEvidence(tenantId, batchId);
+      const hits = records
+        .filter((record) => !normalizedQuery || `${record.kind} ${record.sourceKind} ${record.evidenceId}`.toLowerCase().includes(normalizedQuery))
+        .map((record) => ({ hitId: record.evidenceId, title: `${record.kind} · ${record.evidenceId}`, snippet: `当前已发布批次的 ${record.kind} 记录，来源 ${record.sourceKind}。`, sourceType: "batch", evidenceIds: [record.evidenceId], dataMode: "external", tenantId, productId: publication.productId, batchId }));
+      return { schemaVersion: "truthpass.mcp.search.v1", traceId, batchId, dataMode: "external", hits };
+    }
+    return { schemaVersion: "truthpass.mcp.search.v1", traceId, batchId, dataMode: "demo/synthetic", hits: searchBatchKnowledge(batchId, query) };
+  },
   askBatch: async (batchId, question, traceId) => runUnifiedAgentQuery(batchId, question, traceId),
   protectedAuthorized: (request) => agentGatewayAuthorized(request).authorized,
 });
@@ -6042,7 +6288,10 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     const batchId = decodeURIComponent(publicOverviewMatch[1]).trim().toUpperCase();
     const demoBatch = demoBatchFor(batchId);
     const dbBatch = repository.getBatch(batchId);
-    if (!demoBatch && !dbBatch) {
+    const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+    const publication = !demoBatch && !dbBatch ? await enterprisePilotStore.getPublication(publicTenantId, batchId) : undefined;
+    const externalPublished = publication?.status === "published" && publication.dataMode === "external";
+    if (!demoBatch && !dbBatch && !externalPublished) {
       sendJson(res, 404, { error: "unknown_batch", batchId });
       return true;
     }
@@ -6051,7 +6300,9 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     const recommendation = demoBatch
       ? await buildRecommendationContract(batchId, requestTraceId(req))
       : undefined;
-    const lifecycle = lifecyclePublicView(batchId);
+    const lifecycle = externalPublished
+      ? { contextMode: "external_production" as const, contextSource: "enterprise_publication", contextRevision: 1, syncedAt: publication!.publishedAt, dataMode: "external" as const, nextAction: "继续查看公开证据卡" }
+      : lifecyclePublicView(batchId);
     const chainContext = await buildChainQueryContext(batchId);
     const parameterDetails = parameterDetailsFor(batchId);
     const parameterStatus = demoBatch
@@ -6061,7 +6312,16 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
           ? "review"
           : "accepted"
       : inspection.verification.status;
-    const product = demoBatch
+    const product = externalPublished
+      ? {
+          productId: publication!.productId,
+          name: repository.getProduct(publication!.productId)?.name ?? "已发布商品",
+          category: isRiceBatch(batchId) ? "粮食" : "营养食品",
+          origin: "已登记生产资料",
+          productionDate: undefined,
+          dataMode: "external" as const,
+        }
+      : demoBatch
       ? {
           productId: isRiceBatch(batchId) ? "rice-wuchang" : "fish-oil",
           name: demoBatch.name,
@@ -6078,7 +6338,9 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
           productionDate: dbBatch?.productionAt?.slice(0, 10),
           dataMode: dbBatch?.dataMode ?? "demo/synthetic",
         };
-    const evidence = demoBatch
+    const evidence = externalPublished
+      ? (await enterprisePilotStore.listEvidence(publicTenantId, batchId)).map((item) => ({ evidenceId: item.evidenceId, kind: item.kind, issuerId: item.issuerId, sourceKind: item.sourceKind, occurredAt: item.occurredAt, dataMode: item.dataMode, payloadHash: item.payloadHash, status: item.status }))
+      : demoBatch
       ? evidenceFor(batchId).map((item) => ({ ...item, batchId, dataMode: "demo/synthetic" }))
       : repository.listEvidence(batchId).map((item) => ({ evidenceId: item.evidenceId, kind: item.kind, issuerId: item.issuerId, sourceKind: item.sourceKind, occurredAt: item.occurredAt, dataMode: item.dataMode, payloadHash: item.payloadHash }));
     sendJson(res, 200, {
@@ -6095,14 +6357,15 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       // accepted in one card and review in another.
       batch: {
         batchId,
-        dataMode: demoBatch ? "demo/synthetic" : (dbBatch?.dataMode ?? "demo/synthetic"),
-        status: recommendation?.verificationStatus ?? inspection.verification.status,
+        dataMode: externalPublished ? "external" : demoBatch ? "demo/synthetic" : (dbBatch?.dataMode ?? "demo/synthetic"),
+        status: externalPublished ? publication!.verification.status : recommendation?.verificationStatus ?? inspection.verification.status,
         parameterStatus,
       },
       lifecycle,
       evidence,
       verification: {
         ...inspection.verification,
+        ...(externalPublished ? publication!.verification : {}),
         ...(recommendation ? {
           status: recommendation.verificationStatus,
           // Use the recommendation contract's ordered gate reasons as the
@@ -6131,7 +6394,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       tenantId: tenant?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo"),
       productId: product.productId,
       feedbackSummary: await feedbackSummaryFor(batchId),
-      dataMode: demoBatch ? "demo/synthetic" : (dbBatch?.dataMode ?? "demo/synthetic"),
+      dataMode: externalPublished ? "external" : demoBatch ? "demo/synthetic" : (dbBatch?.dataMode ?? "demo/synthetic"),
     });
     return true;
   }
@@ -6184,6 +6447,30 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     const query = url.searchParams.get("q") ?? "";
     const traceId = requestTraceId(req);
     try {
+      const demo = demoBatchFor(batchId);
+      if (!demo) {
+        const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+        const publication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+        if (publication?.status === "published" && publication.dataMode === "external") {
+          const evidence = await enterprisePilotStore.listEvidence(publicTenantId, batchId);
+          const normalized = query.trim().toLowerCase();
+          const hits = evidence
+            .filter((item) => !normalized || `${item.kind} ${item.issuerId} ${item.evidenceId}`.toLowerCase().includes(normalized))
+            .map((item) => ({
+              hitId: `${batchId}:${item.evidenceId}`,
+              title: `${item.kind} · ${item.evidenceId}`,
+              snippet: `来源 ${item.issuerId}，状态 ${item.status}，数据模式 external。`,
+              sourceType: "batch" as const,
+              evidenceIds: [item.evidenceId],
+              dataMode: "external" as const,
+              tenantId: publicTenantId,
+              productId: publication.productId,
+              batchId,
+            }));
+          sendJson(res, 200, { schemaVersion: "truthpass.agent.search.v1", traceId, batchId, dataMode: "external", hits });
+          return true;
+        }
+      }
       sendJson(res, 200, { schemaVersion: "truthpass.agent.search.v1", traceId, batchId, dataMode: "demo/synthetic", hits: searchBatchKnowledge(batchId, query) });
     } catch (error) {
       sendJson(res, 404, { error: error instanceof Error ? error.message : String(error), traceId, batchId });
@@ -6219,17 +6506,20 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       send({ kind: "stage", stage: "jev_routed", status: "active", ...base });
       send({ kind: "stage", stage: "model_started", status: "active", ...base });
       const result = await runUnifiedAgentQuery(batchId, question, traceId, locale);
+      const resultRecord = result as unknown as Record<string, unknown>;
+      const modelRecord = resultRecord.model as { status?: string } | undefined;
       send({ kind: "stage", stage: "verifier_checked", status: "completed", detail: result.stages.find((stage) => stage.stage === "verifier_checked")?.status, evidenceIds: result.evidenceIds, ...base });
       send({ kind: "stage", stage: "jev_routed", status: "completed", detail: result.stages.find((stage) => stage.stage === "jev_routed")?.status, evidenceIds: result.evidenceIds, ...base });
       send({
         kind: "stage",
         stage: "model_completed",
-        status: result.runtimeStatus ?? (result.model.status === "model_assisted" ? "completed" : "fallback"),
+        status: result.runtimeStatus ?? (modelRecord?.status === "model_assisted" ? "completed" : "fallback"),
         detail: result.providerIssue ? `${result.providerIssue}${result.providerResponseStatus ? ` · HTTP ${result.providerResponseStatus}` : ""}` : undefined,
         evidenceIds: result.evidenceIds,
         ...base,
       });
-      send({ ...result, kind: "meta", agentMode: result.model.status === "model_assisted" ? "model_assisted" : "deterministic_fallback", serviceStatus: result.model.status, modelAssisted: result.model.status === "model_assisted", validationStatus: result.validationStatus ?? (result.model.status === "model_assisted" ? "accepted" : "fallback"), validationReasons: result.validationReasons ?? [], pipeline: ["verifier", "jev", "deepseek"], pipelineDetail: result.pipelineDetail });
+      const modelStatus = modelRecord?.status ?? "deterministic_fallback";
+      send({ ...result, kind: "meta", agentMode: modelStatus === "model_assisted" ? "model_assisted" : "deterministic_fallback", serviceStatus: modelStatus, modelAssisted: modelStatus === "model_assisted", validationStatus: result.validationStatus ?? (modelStatus === "model_assisted" ? "accepted" : "fallback"), validationReasons: result.validationReasons ?? [], pipeline: ["verifier", "jev", "deepseek"], pipelineDetail: result.pipelineDetail });
       send({ kind: "answer", cls: "plain", text: result.answer, ...base, evidenceIds: result.evidenceIds });
       send({ kind: "done", ...base, evidenceIds: result.evidenceIds });
       res.end();

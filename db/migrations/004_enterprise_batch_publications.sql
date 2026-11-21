@@ -7,7 +7,7 @@ create table if not exists truthpass_enterprise_batch_publications (
   brand_id text not null,
   product_id text not null,
   batch_id text not null,
-  status text not null default 'published' check (status = 'published'),
+  status text not null default 'published' check (status in ('published','revoked')),
   data_mode text not null check (data_mode = 'external'),
   evidence_root text not null,
   payload jsonb not null,

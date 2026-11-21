@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import test from "node:test";
-import { evidenceSigningPayload } from "../src/security/evidence-signatures.js";
+import { evidenceSigningPayload, InMemoryReplayGuard } from "../src/security/evidence-signatures.js";
 import { EnterprisePilotStore, type EnterpriseEvidenceEnvelope } from "../src/enterprise/pilot-store.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -39,14 +39,42 @@ function evidence(kind: EnterpriseEvidenceEnvelope["kind"], evidenceId: string, 
       ? productionPayload()
       : kind === "shipment"
         ? { batchId: "FO-REAL-001", source: "external", quantity: 100 }
-        : { batchId: "FO-REAL-001", source: "external" },
+        : kind === "inspection"
+          ? { batchId: "FO-REAL-001", source: "external", epaDhaPercent: 78, peroxideValue: 2.1, totox: 11, heavyMetals: { pb: 0.02, hg: 0.01, cd: 0.03, as: 0.1 } }
+          : { batchId: "FO-REAL-001", source: "external", coldChainGapHours: 2 },
     dataMode: "external" as const,
   };
   if (!signed) return base;
-  const claims = { keyId: "issuer-real-key-1", nonce: "a".repeat(32), expiresAt: "2027-12-31T23:59:59.000Z" };
+  const claims = { keyId: "issuer-real-key-1", nonce: createHash("sha256").update(evidenceId).digest("hex").slice(0, 32), expiresAt: "2027-12-31T23:59:59.000Z" };
   const signature = sign(null, Buffer.from(evidenceSigningPayload(base, claims)), privateKey).toString("base64");
   return { ...base, attestation: { algorithm: "Ed25519", ...claims, signature } };
 }
+
+test("enterprise imports reject a valid attestation nonce replay", async () => {
+  const beforeBackend = process.env.DATA_BACKEND;
+  const beforeDatabase = process.env.DATABASE_URL;
+  process.env.DATA_BACKEND = "memory";
+  delete process.env.DATABASE_URL;
+  try {
+    const replayGuard = new InMemoryReplayGuard();
+    const store = new EnterprisePilotStore({
+      resolveTrustedKey: (issuerId, keyId) => issuerId !== "" && keyId === "issuer-real-key-1" ? publicKeyPem : undefined,
+      replayGuard,
+    });
+    const first = evidence("inspection", "EV-REPLAY-001");
+    const replayClaims = { keyId: "issuer-real-key-1", nonce: "f".repeat(32), expiresAt: "2027-12-31T23:59:59.000Z" };
+    const firstSignature = sign(null, Buffer.from(evidenceSigningPayload(first, replayClaims)), privateKey).toString("base64");
+    const secondBase = evidence("inspection", "EV-REPLAY-002");
+    const secondSignature = sign(null, Buffer.from(evidenceSigningPayload(secondBase, replayClaims)), privateKey).toString("base64");
+    const second = { ...secondBase, attestation: { algorithm: "Ed25519" as const, ...replayClaims, signature: secondSignature } };
+    const firstWithReplayNonce = { ...first, attestation: { algorithm: "Ed25519" as const, ...replayClaims, signature: firstSignature } };
+    await store.importEvidence(firstWithReplayNonce, "import-replay-1");
+    await assert.rejects(store.importEvidence(second, "import-replay-2"), /EVIDENCE_ATTESTATION_REPLAY/);
+  } finally {
+    if (beforeBackend === undefined) delete process.env.DATA_BACKEND; else process.env.DATA_BACKEND = beforeBackend;
+    if (beforeDatabase === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = beforeDatabase;
+  }
+});
 
 test("publishes only a fully signed external batch and is idempotent", async () => {
   const beforeBackend = process.env.DATA_BACKEND;

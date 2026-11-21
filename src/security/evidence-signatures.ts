@@ -69,15 +69,26 @@ export function attestationReplayKey(scope: string, claims: AttestationClaims): 
   return `${scope}:${claims.keyId}:${claims.nonce}`;
 }
 
-export function evidenceSigningPayload(evidence: Pick<EvidenceRecord, "schemaVersion" | "evidenceId" | "batchId" | "kind" | "issuerId" | "sourceKind" | "occurredAt" | "payload" | "dataMode">, claims: AttestationClaims): string {
+export function evidenceSigningPayload(
+  evidence: Pick<EvidenceRecord, "schemaVersion" | "evidenceId" | "batchId" | "kind" | "issuerId" | "sourceKind" | "occurredAt" | "payload" | "dataMode">
+    & Partial<Pick<EvidenceRecord, "tenantId" | "brandId" | "productId" | "sampleId" | "rawObjectRef">>,
+  claims: AttestationClaims,
+): string {
   return canonicalJson({
     schemaVersion: evidence.schemaVersion,
+    // Enterprise scope is part of the signed domain. Undefined legacy fields
+    // are omitted by canonicalJson so old non-enterprise fixtures remain valid.
+    tenantId: evidence.tenantId,
+    brandId: evidence.brandId,
     evidenceId: evidence.evidenceId,
     batchId: evidence.batchId,
+    productId: evidence.productId,
+    sampleId: evidence.sampleId,
     kind: evidence.kind,
     issuerId: evidence.issuerId,
     sourceKind: evidence.sourceKind,
     occurredAt: evidence.occurredAt,
+    rawObjectRef: evidence.rawObjectRef,
     payload: evidence.payload,
     dataMode: evidence.dataMode,
     keyId: claims.keyId,

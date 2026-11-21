@@ -6,7 +6,7 @@ export type McpJsonRpcId = string | number | null;
 export type TruthPassMcpDependencies = {
   origin: () => string;
   defaultBatchId: string;
-  knownBatch: (batchId: string) => boolean;
+  knownBatch: (batchId: string) => boolean | Promise<boolean>;
   manifest: (origin: string) => unknown;
   inspectBatch: (batchId: string, traceId: string) => Promise<unknown>;
   explainBatch: (batchId: string, question: string | undefined, traceId: string) => Promise<unknown>;
@@ -133,9 +133,9 @@ function paramsObject(params: unknown): Record<string, unknown> {
   return params as Record<string, unknown>;
 }
 
-function batchIdFrom(params: Record<string, unknown>, deps: TruthPassMcpDependencies): string {
+async function batchIdFrom(params: Record<string, unknown>, deps: TruthPassMcpDependencies): Promise<string> {
   const raw = typeof params.batchId === "string" && params.batchId.trim() ? params.batchId.trim().toUpperCase() : deps.defaultBatchId;
-  if (!deps.knownBatch(raw)) throw new Error("BATCH_NOT_FOUND");
+  if (!(await deps.knownBatch(raw))) throw new Error("BATCH_NOT_FOUND");
   return raw;
 }
 
@@ -202,7 +202,7 @@ async function invoke(req: RpcRequest, deps: TruthPassMcpDependencies, traceId: 
 async function invokeTool(name: string, args: Record<string, unknown>, deps: TruthPassMcpDependencies, traceId: string): Promise<unknown> {
   if (PROTECTED_TOOLS.includes(name)) return pendingConfirmation(name, traceId);
   if (name === "truthpass.manifest") return { schemaVersion: "truthpass.mcp.manifest.v1", protocol: "MCP_JSON_RPC", dataMode: "demo/synthetic", readOnly: true, tools: READ_ONLY_TOOLS.map((tool) => tool.name), protectedTools: PROTECTED_TOOLS, manifest: deps.manifest(deps.origin()) };
-  const batchId = batchIdFrom(args, deps);
+  const batchId = await batchIdFrom(args, deps);
   if (name === "truthpass.inspect_batch") return deps.inspectBatch(batchId, traceId);
   if (name === "truthpass.explain_batch") return deps.explainBatch(batchId, typeof args.question === "string" ? args.question : undefined, traceId);
   if (name === "truthpass.lifecycle") return deps.lifecycle(batchId, traceId);

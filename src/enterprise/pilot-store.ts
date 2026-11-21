@@ -3,8 +3,9 @@ import { answerConsumerQuestion, type ConsumerAnswer, type ConsumerEvidenceFact,
 import { getDatabasePool, persistenceEnabled } from "../data/persistence.js";
 import { validateEvidence } from "../data/validation.js";
 import type { EvidenceAttestation, EvidenceKind, NewEvidenceRecord, SourceKind } from "../data/model.js";
-import { verifyEvidenceAttestation, type TrustedIssuerKeyResolver } from "../security/evidence-signatures.js";
+import { attestationReplayKey, verifyEvidenceAttestation, type ReplayGuard, type TrustedIssuerKeyResolver } from "../security/evidence-signatures.js";
 import { reconcileBatch } from "./reconciliation.js";
+import { evaluateFishOilQuality } from "./fish-oil-quality.js";
 
 export type EnterpriseEvidenceEnvelope = NewEvidenceRecord & {
   tenantId: string;
@@ -43,11 +44,13 @@ export type EnterpriseBatchPublication = {
   brandId: string;
   productId: string;
   batchId: string;
-  status: "published";
+  status: "published" | "revoked";
   dataMode: "external";
   evidenceRoot: string;
   verification: EnterpriseBatchVerification;
   publishedAt: string;
+  revokedAt?: string;
+  revokedEvidenceIds?: string[];
 };
 
 export type EnterpriseAuditEvent = {
@@ -64,6 +67,7 @@ export type EnterpriseAuditEvent = {
 
 type PilotStoreOptions = {
   resolveTrustedKey?: TrustedIssuerKeyResolver;
+  replayGuard?: ReplayGuard;
 };
 
 const REQUIRED_KINDS: readonly EvidenceKind[] = ["production", "inspection", "cold_chain", "shipment"];
@@ -110,9 +114,11 @@ export class EnterprisePilotStore {
   #publications = new Map<string, EnterpriseBatchPublication>();
   #schemaReady: Promise<void> | undefined;
   #resolveTrustedKey?: TrustedIssuerKeyResolver;
+  #replayGuard?: ReplayGuard;
 
   constructor(options: PilotStoreOptions = {}) {
     this.#resolveTrustedKey = options.resolveTrustedKey;
+    this.#replayGuard = options.replayGuard;
   }
 
   private async ensureSchema(): Promise<void> {
@@ -159,7 +165,7 @@ export class EnterprisePilotStore {
         brand_id text not null,
         product_id text not null,
         batch_id text not null,
-        status text not null default 'published' check (status = 'published'),
+        status text not null default 'published' check (status in ('published', 'revoked')),
         data_mode text not null check (data_mode = 'external'),
         evidence_root text not null,
         payload jsonb not null,
@@ -168,6 +174,16 @@ export class EnterprisePilotStore {
       );
       create index if not exists truthpass_enterprise_batch_publications_scope_idx
         on truthpass_enterprise_batch_publications (tenant_id, batch_id, published_at desc);
+      do $$
+      begin
+        alter table truthpass_enterprise_batch_publications
+          drop constraint if exists truthpass_enterprise_batch_publications_status_check;
+        alter table truthpass_enterprise_batch_publications
+          add constraint truthpass_enterprise_batch_publications_status_check
+          check (status in ('published', 'revoked'));
+      exception when undefined_table then
+        null;
+      end $$;
     `).then(() => undefined);
     await this.#schemaReady;
   }
@@ -240,6 +256,18 @@ export class EnterprisePilotStore {
       ...structuredClone(input), tenantId, brandId, productId, batchId, evidenceId,
       payloadHash, status: "submitted", createdAt: new Date().toISOString(),
     };
+    // A valid external attestation nonce is single-use across evidence IDs.
+    // Reserve it before accepting the record so another evidence item cannot
+    // replay the same issuer claim. Invalid signatures remain reviewable and
+    // are rejected by the publication gate instead of consuming a nonce.
+    if (input.dataMode === "external" && input.attestation && this.#resolveTrustedKey && this.#replayGuard) {
+      const attested = verifyEvidenceAttestation(record, this.#resolveTrustedKey);
+      if (attested) {
+        const replayKey = attestationReplayKey(`enterprise:${tenantId}:${input.issuerId}`, input.attestation);
+        const reserved = await this.#replayGuard.reserve(replayKey);
+        if (!reserved) throw new Error("EVIDENCE_ATTESTATION_REPLAY: attestation nonce 已被其他证据使用");
+      }
+    }
     this.#evidence.set(evidenceKey(tenantId, evidenceId), structuredClone(record));
     if (persistenceEnabled()) {
       await this.ensureSchema();
@@ -309,7 +337,15 @@ export class EnterprisePilotStore {
       status: check.status === "conflict" ? "failed" as const : check.status,
       evidenceIds: check.evidenceIds,
     }));
-    const allChecks = [...checks, ...reconciliationChecks];
+    const qualityResults = first.productId === "fish-oil" ? evaluateFishOilQuality(active) : [];
+    const qualityChecks = qualityResults
+      .map((check) => ({
+          code: `quality:${check.code}`,
+          status: check.status === "failed" ? "failed" as const : check.status,
+          evidenceIds: check.evidenceIds,
+        }))
+      ;
+    const allChecks = [...checks, ...reconciliationChecks, ...qualityChecks];
     const failed = evidence.some((item) => item.status === "revoked");
     const missing = allChecks.some((check) => check.status === "missing");
     const review = allChecks.some((check) => check.status === "review");
@@ -320,6 +356,7 @@ export class EnterprisePilotStore {
       ...(review ? ["部分机构证据或批次对账尚未通过当前验证。"] : []),
       ...(conflict ? ["批次对账发现冲突，发布门禁已关闭。"] : []),
       ...(evidence.some((item) => item.status === "revoked") ? ["当前批次存在已撤销证据。"] : []),
+      ...qualityResults.filter((check) => check.status !== "passed").map((check) => check.detail),
       ...reconciliation.reasons,
     ];
     const evidenceRoot = sha256Canonical(active.map((item) => [item.evidenceId, item.payloadHash, item.status]));
@@ -455,6 +492,28 @@ export class EnterprisePilotStore {
         `update truthpass_enterprise_evidence set status = 'revoked' where tenant_id = $1 and evidence_id = $2`,
         [tenantId, evidenceId],
       );
+    }
+    const publication = await this.loadPublication(tenantId, existing.batchId);
+    if (publication?.status === "published") {
+      const revokedAt = new Date().toISOString();
+      const verification = await this.validateBatch(tenantId, existing.batchId, `${requestId}:publication-revocation`);
+      const revokedPublication: EnterpriseBatchPublication = {
+        ...publication,
+        status: "revoked",
+        verification,
+        revokedAt,
+        revokedEvidenceIds: [...new Set([...(publication.revokedEvidenceIds ?? []), evidenceId])],
+      };
+      this.#publications.set(`${tenantId}:${existing.batchId}`, structuredClone(revokedPublication));
+      if (persistenceEnabled()) {
+        await this.ensureSchema();
+        await getDatabasePool().query(
+          `update truthpass_enterprise_batch_publications
+           set status = 'revoked', payload = $1::jsonb
+           where tenant_id = $2 and batch_id = $3 and publication_id = $4`,
+          [JSON.stringify(revokedPublication), tenantId, existing.batchId, publication.publicationId],
+        );
+      }
     }
     const event: EnterpriseAuditEvent = {
       eventId: sha256Canonical([tenantId, requestId, "evidence_revoked", evidenceId, existing.payloadHash]),

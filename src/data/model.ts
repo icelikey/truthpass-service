@@ -88,8 +88,13 @@ export interface BatchRecord {
 
 export interface NewEvidenceRecord {
   schemaVersion: "evidence.v1";
+  /** Stable tenant and product scope included in attestations for enterprise evidence. */
+  tenantId?: string;
+  brandId?: string;
   evidenceId: string;
   batchId: string;
+  productId?: string;
+  sampleId?: string;
   kind: EvidenceKind;
   issuerId: string;
   sourceKind: SourceKind;
@@ -97,6 +102,8 @@ export interface NewEvidenceRecord {
   payload: Record<string, unknown>;
   dataMode: DataMode;
   attestation?: EvidenceAttestation;
+  /** Immutable reference to the original report/media object. */
+  rawObjectRef?: string;
 }
 
 export interface EvidenceRecord extends NewEvidenceRecord {

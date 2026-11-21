@@ -27,6 +27,10 @@ test("verifies evidence only with the trusted issuer key and unchanged signed fi
   assert.equal(verifyEvidenceAttestation({ ...evidence, issuerId: "attacker" }, resolveTrustedKey), false);
   assert.equal(verifyEvidenceAttestation({ ...evidence, batchId: "B-2" }, resolveTrustedKey), false);
   assert.equal(verifyEvidenceAttestation({ ...evidence, payload: { reportBatchId: "B-1", result: 99 } }, resolveTrustedKey), false);
+  assert.equal(verifyEvidenceAttestation({ ...evidence, tenantId: "tenant-other" }, resolveTrustedKey), false);
+  assert.equal(verifyEvidenceAttestation({ ...evidence, productId: "other-product" }, resolveTrustedKey), false);
+  assert.equal(verifyEvidenceAttestation({ ...evidence, sampleId: "SAMPLE-2" }, resolveTrustedKey), false);
+  assert.equal(verifyEvidenceAttestation({ ...evidence, rawObjectRef: "s3://other/report.pdf" }, resolveTrustedKey), false);
   assert.equal(verifyEvidenceAttestation(evidence, () => undefined), false);
 });
 
