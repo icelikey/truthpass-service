@@ -20,6 +20,7 @@ test("personal Agent access is advertised and fails closed without a user grant"
     const manifest = await manifestResponse.json() as Record<string, any>;
     assert.equal(manifestResponse.status, 200);
     assert.match(manifest.endpoints.consumerAgentGrants, /\/api\/consumer\/agent\/grants$/);
+    assert.match(manifest.endpoints.consumerAgentOnboarding, /\/api\/consumer\/agent\/onboarding$/);
     assert.match(manifest.endpoints.consumerAgentQuery, /\/api\/consumer\/agent\/query$/);
 
     const cases = [
