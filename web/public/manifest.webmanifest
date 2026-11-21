@@ -1,0 +1,18 @@
+{
+  "name": "TruthPass 商品 Agent",
+  "short_name": "TruthPass",
+  "description": "扫码或输入批次，查清商品记录，再决定要不要买。",
+  "lang": "zh-CN",
+  "start_url": "/?view=consumer",
+  "display": "standalone",
+  "background_color": "#151513",
+  "theme_color": "#151513",
+  "icons": [
+    {
+      "src": "/assets/brand-mark.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

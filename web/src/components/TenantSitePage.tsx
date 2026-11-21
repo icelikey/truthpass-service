@@ -9,7 +9,7 @@ import { useWallet, WALLET_ROLE_LABELS, type WalletRole } from "./WalletContext"
 import type { ChatEvent, VerifyState, LifecycleView, LifecycleStage, PublicBatchOverview, ChainStatusData } from "../types";
 import type { ConsumerAgentStage } from "./ConsumerFlowBar";
 import type { TenantSiteConfig } from "../siteConfig";
-import { createConsumerAgentGrant, fetchBatchOverview, fetchChainStatus, fetchConsumerAgentGrants, fetchConsumerAgentGuidance, fetchLifecycle, revokeConsumerAgentGrant, simulateLifecycleStage, type ConsumerAgentGrantView } from "../api";
+import { createConsumerAgentGrant, fetchBatchOverview, fetchChainStatus, fetchConsumerAgentGrants, fetchConsumerAgentGuidance, fetchConsumerAgentOnboarding, fetchLifecycle, revokeConsumerAgentGrant, simulateLifecycleStage, type ConsumerAgentGrantView, type ConsumerAgentOnboarding } from "../api";
 import { useAuth } from "../hooks/useAuth";
 import { AgentDemoDashboard } from "./AgentDemoDashboard";
 
@@ -261,8 +261,10 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
   const [grantToken, setGrantToken] = useState<string | null>(null);
   const [grantError, setGrantError] = useState<string | null>(null);
   const [grantOpen, setGrantOpen] = useState(false);
+  const [connectGuideOpen, setConnectGuideOpen] = useState(false);
   const [agentGuidance, setAgentGuidance] = useState<Array<Record<string, unknown>>>([]);
   const [guidanceLoading, setGuidanceLoading] = useState(false);
+  const [agentOnboarding, setAgentOnboarding] = useState<ConsumerAgentOnboarding | null>(null);
   const overviewSource = zh ? "批次总览 API" : "Batch overview API";
   const lifecycleSource = zh ? "生命周期 API" : "Lifecycle API";
   const chainSource = zh ? "链状态 API" : "Chain status API";
@@ -283,6 +285,19 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
     }
   }, [user, zh]);
   useEffect(() => { void loadAgentGrants(); }, [loadAgentGrants]);
+  useEffect(() => {
+    let active = true;
+    if (!user || !grantOpen) {
+      setAgentOnboarding(null);
+      return () => { active = false; };
+    }
+    void fetchConsumerAgentOnboarding().then((next) => {
+      if (active) setAgentOnboarding(next);
+    }).catch(() => {
+      if (active) setAgentOnboarding(null);
+    });
+    return () => { active = false; };
+  }, [grantOpen, user]);
   const issueAgentGrant = useCallback(async () => {
     if (!user) {
       setGrantError(zh ? "请先登录，再授权你的查询工具。" : "Sign in before authorizing your query tool.");
@@ -588,6 +603,18 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
       <section className="tenant-agent-single tenant-panel">
         <div className="tenant-panel-head"><strong>{zh ? "我来查这批货" : "I check this batch"}</strong><span>{batchId}</span></div>
         <p className="tenant-agent-prompt-hint">{zh ? "你可以直接问：这鱼油从哪儿来、检测单怎么看、运输中有没有断记录，或者还缺哪份证明。" : "Ask where it came from, how to read the testing, whether delivery records have gaps, or which proof is missing."}</p>
+        <section className="tenant-agent-howto" aria-label={zh ? "第一次使用说明" : "How to use TruthPass"}>
+          <div className="tenant-agent-howto-title">
+            <strong>{zh ? "第一次来，照着三步就能查" : "New here? Start in three steps"}</strong>
+            <span>{zh ? "不用记命令" : "No commands to learn"}</span>
+          </div>
+          <div className="tenant-agent-howto-steps">
+            <article><b>1</b><strong>{zh ? "给我批次号" : "Give me the batch"}</strong><span>{zh ? "扫包装二维码，或输入包装上的批次号。" : "Scan the package or type the batch printed on it."}</span></article>
+            <article><b>2</b><strong>{zh ? "问你最关心的" : "Ask what matters"}</strong><span>{zh ? "直接问来源、检测、运输或还缺什么。" : "Ask about origin, testing, delivery, or missing records."}</span></article>
+            <article><b>3</b><strong>{zh ? "决定要不要继续" : "Choose your next step"}</strong><span>{zh ? "看依据和缺口，再决定购买、找商家或持续接收更新。" : "Review the evidence and gaps before buying, contacting the merchant, or watching updates."}</span></article>
+          </div>
+          <button type="button" className="tenant-agent-howto-link" onClick={() => setGrantOpen(true)}>{zh ? "想让自己的 Agent 持续盯住这批？先看授权方式 →" : "Want your own Agent to keep watch? See authorization →"}</button>
+        </section>
         <ChatPanel
           onStart={() => { setVerifyState("running"); setStage("searching"); }}
           onDone={() => { setVerifyState("done"); setStage("evidence_review"); }}
@@ -628,8 +655,21 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
         />
         <div className="tenant-agent-actions"><button type="button" className="tp-paper-btn" onClick={() => setShowContext((value) => !value)}>{showContext ? (zh ? "收起回答依据" : "Hide answer basis") : (zh ? "看我查到的依据" : "See answer basis")} →</button><span>{stage === "receipt_verified" ? (zh ? "购买回执已核验" : "Receipt verified") : (zh ? "想看来源、状态和更新记录时再展开" : "Open sources and status only when needed")}</span></div>
         <section className="tenant-agent-access" aria-label={zh ? "我的商品提醒" : "My product watch list"}>
-          <div className="tenant-panel-head"><div><strong>{zh ? "我的商品" : "My products"}</strong><small>{zh ? "让它持续盯住你授权的商品批次" : "Keep authorized product batches under watch"}</small><small className="tenant-agent-account-state">{user ? user.email : (!authConfigured && !authLoading ? (zh ? "账号服务尚未接入" : "Account service not configured") : (zh ? "登录后可授权" : "Sign in to authorize"))}</small></div><button type="button" className="tp-paper-btn" onClick={() => setGrantOpen((value) => !value)}>{grantOpen ? (zh ? "收起" : "Hide") : (zh ? "管理我的批次" : "Manage watch list")}</button></div>
+          <div className="tenant-panel-head"><div><strong>{zh ? "我的商品" : "My products"}</strong><small>{zh ? "让它持续盯住你授权的商品批次" : "Keep authorized product batches under watch"}</small><small className="tenant-agent-account-state">{user ? user.email : (!authConfigured && !authLoading ? (zh ? "账号服务尚未接入" : "Account service not configured") : (zh ? "登录后可授权" : "Sign in to authorize"))}</small></div><button type="button" className="tenant-agent-connect-button" aria-expanded={grantOpen} onClick={() => { setGrantOpen((value) => !value); setConnectGuideOpen(true); }}>{grantOpen ? (zh ? "收起连接说明" : "Hide connection guide") : (zh ? "连接我的 Agent" : "Connect my Agent")}</button></div>
           {grantOpen && <div className="tenant-agent-access-body">
+            <div className="tenant-agent-connect-guide">
+              <div className="tenant-agent-connect-guide-head"><div><span className="tp-kicker">{zh ? "一步接入你的助手" : "CONNECT IN THREE STEPS"}</span><strong>{zh ? "把商品 Agent 接到你常用的工具里" : "Bring the product Agent to your tools"}</strong><p>{zh ? "先登录，再选权限，最后把一次性凭证交给 CLI 或支持 MCP 的 AI。你始终保留付款、签名和写链的决定权。" : "Sign in, choose a scope, then give a one-time credential to your CLI or an MCP-capable AI. You keep control of payment, signing, and chain writes."}</p></div><button type="button" className="tp-link-btn" onClick={() => setConnectGuideOpen((value) => !value)}>{connectGuideOpen ? (zh ? "收起步骤" : "Hide steps") : (zh ? "查看步骤" : "See steps")}</button></div>
+              {connectGuideOpen && <div className="tenant-agent-connect-steps">
+                <article><b>1</b><div><strong>{zh ? "登录或注册" : "Sign in or register"}</strong><p>{user ? (zh ? `已登录：${user.email ?? "当前账号"}` : `Signed in as ${user.email ?? "current account"}`) : (zh ? "登录后，授权才会跟着你的账号保存。" : "Sign in so your authorization stays with your account.")}</p>{!user && <a className="tenant-agent-login-link" href={`${zh ? "/" : "/en"}?view=consumer&auth=1&batch=${encodeURIComponent(batchId)}`}>{zh ? "去登录 / 注册" : "Sign in / register"} →</a>}</div></article>
+                <article><b>2</b><div><strong>{zh ? "选定能读什么" : "Choose what it can read"}</strong><p>{zh ? "默认只读已绑定批次的购买记录、批次更新、使用提醒和 Agent 查询。" : "By default it can read purchases, batch updates, usage guidance, and Agent queries for bound batches."}</p><div className="tenant-agent-permission-list"><span>{zh ? "查批次和检测依据" : "Inspect batch evidence"}</span><span>{zh ? "收取批次更新" : "Receive batch updates"}</span><span>{zh ? "读取日常使用提醒" : "Read daily guidance"}</span><span>{zh ? "准备反馈，不自动提交" : "Prepare feedback, never auto-submit"}</span></div></div></article>
+                <article><b>3</b><div><strong>{zh ? "复制到 CLI 或 MCP" : "Copy to CLI or MCP"}</strong><p>{zh ? "CLI 适合终端命令；MCP 适合让 ChatGPT、Claude 等工具按同一批次查询。凭证只显示一次，可随时撤销。" : "Use CLI for terminal commands or MCP for ChatGPT, Claude, and other clients. The credential is shown once and can be revoked."}</p><code className="tenant-agent-connect-example">{zh ? "truthpass ask \"这批货有什么更新？\" --token <个人凭证> --batch " + batchId : "truthpass ask \"What changed?\" --token <PERSONAL_TOKEN> --batch " + batchId}</code><small>{zh ? "MCP 地址和完整命令在“开发者”页面；授权不会开放付款、签名或写链。" : "The MCP endpoint and full command are on the Developers page; authorization never grants payment, signing, or chain writes."}</small></div></article>
+              </div>}
+            </div>
+            {agentOnboarding && <div className="tenant-agent-onboarding-state" role="status">
+              <div className="tenant-agent-onboarding-state-head"><strong>{zh ? "你的接入状态" : "Your connection status"}</strong><span>{agentOnboarding.persistence === "supabase_or_memory" ? (zh ? "账号已接入" : "Account connected") : (zh ? "临时保存" : "Temporary storage")}</span></div>
+              <div className="tenant-agent-onboarding-steps">{agentOnboarding.steps.map((step) => <div className={`tenant-agent-onboarding-step ${step.status}`} key={step.id}><b>{step.status === "ready" ? "✓" : step.status === "next" ? "→" : "·"}</b><span><strong>{step.label}</strong><small>{step.detail}</small></span></div>)}</div>
+              {!agentOnboarding.durableGrantPersistence && <p className="tenant-agent-access-muted">{zh ? "当前授权尚未确认写入持久化存储，适合试用；要长期接收更新，请先配置账号数据库。" : "This authorization is not confirmed as durable yet. It is suitable for a trial; configure the account database before relying on long-term updates."}</p>}
+            </div>}
             <p>{zh ? "授权后，你自己的 CLI 或其他助手只能读取你的购买记录、已绑定批次更新，并在授权范围内向 TruthPass 提问。它不能替你付款、签名或写链。" : "After authorization, your CLI or another assistant can read only your purchases, updates for bound batches, and ask TruthPass within this scope. It cannot pay, sign, or write to chain for you."}</p>
             {!authConfigured && !authLoading && <p className="tenant-agent-access-muted">{zh ? "当前云主机还没有接入账号服务，登录/注册和长期授权暂不可用；匿名查询和证据解释仍可使用。" : "The cloud host has no account provider configured yet, so sign-in and durable grants are unavailable; anonymous inspection and evidence explanations still work."}</p>}
             {!user && !authLoading && <p className="tenant-agent-access-muted">{zh ? "请先使用右上角登录/注册。" : "Use the sign-in control above first."}</p>}

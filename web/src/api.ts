@@ -68,7 +68,26 @@ export interface ConsumerAgentGrantIssue {
   warning: string;
 }
 
+export interface ConsumerAgentOnboarding {
+  schemaVersion: string;
+  authMode: string;
+  persistence: string;
+  durableGrantPersistence: boolean;
+  activeGrantCount: number;
+  revokedGrantCount: number;
+  steps: Array<{
+    id: string;
+    label: string;
+    status: "ready" | "next" | "pending" | string;
+    detail: string;
+  }>;
+  scopeCatalog: Array<{ scope: string; label: string }>;
+  recommendedAction: string;
+  dataBoundary: string;
+}
+
 export const fetchConsumerAgentGrants = () => authorizedJson<{ grants: ConsumerAgentGrantView[] }>("/api/consumer/agent/grants");
+export const fetchConsumerAgentOnboarding = () => authorizedJson<ConsumerAgentOnboarding>("/api/consumer/agent/onboarding");
 export const createConsumerAgentGrant = (input: { label?: string; agentId?: string; scopes: string[]; batchIds?: string[]; productIds?: string[] }) =>
   authorizedJson<ConsumerAgentGrantIssue>("/api/consumer/agent/grants", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
 export const revokeConsumerAgentGrant = (grantId: string) =>

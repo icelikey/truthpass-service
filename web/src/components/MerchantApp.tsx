@@ -462,6 +462,17 @@ export function MerchantApp({ tenant, locale = "zh" }: { tenant?: TenantSiteConf
             </div>
           </section>
 
+          <section className="merchant-onboarding-strip" aria-label={en ? "Merchant onboarding" : "商家接入流程"}>
+            <div className="merchant-onboarding-copy">
+              <span className="eyebrow">{en ? "START WITH YOUR EXISTING RECORDS" : "先接入你已经有的资料"}</span>
+              <strong>{en ? "The merchant Agent turns files into a publishable batch record." : "商家 Agent 把已有文件整理成可发布的批次记录。"}</strong>
+              <p>{en ? "You confirm the mapping and responsible party. The Agent never invents missing values or publishes without approval." : "你确认字段和责任人。缺的资料会列出来，Agent 不会替你编数字，也不会越过确认直接发布。"}</p>
+            </div>
+            <div className="merchant-onboarding-steps">
+              {[en ? "Create product" : "创建产品", en ? "Import files or API" : "导入文件或 API", en ? "Resolve gaps" : "处理缺口", en ? "Confirm and publish" : "确认后发布"].map((label, index) => <button key={label} type="button" className={index === 0 ? "active" : ""} onClick={() => setTab(index === 1 ? "import" : index === 2 ? "review" : "overview")}><b>{index + 1}</b><span>{label}</span></button>)}
+            </div>
+          </section>
+
           <nav className="merchant-tabs merchant-secondary-tabs" aria-label={en ? "Merchant workspace sections" : "企业工作台功能"}>
             {([["overview", en ? "Overview" : "总览"], ["import", en ? "Import batches" : "批次导入"], ["review", en ? "Needs review" : "待复核"], ["preview", en ? "Public preview" : "公开预览"], ["audit", en ? "Audit export" : "审计导出"]] as const).map(([id, label]) => (
               <button key={id} type="button" className={tab === id ? "active" : ""} onClick={() => id === "audit" ? void loadAudit() : setTab(id)}>
