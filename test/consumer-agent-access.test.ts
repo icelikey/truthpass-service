@@ -28,6 +28,7 @@ test("personal Agent access is advertised and fails closed without a user grant"
       ["/api/consumer/agent/updates?batch=FO-2026-001", 401],
       ["/api/consumer/agent/guidance?batch=FO-2026-001", 401],
       ["/api/consumer/agent/grants", 401],
+      ["/api/consumer/agent/onboarding", 401],
     ] as const;
     for (const [path, expectedStatus] of cases) {
       const response = await fetch(baseUrl + path);

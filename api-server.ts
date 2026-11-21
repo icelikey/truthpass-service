@@ -4618,6 +4618,66 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     return true;
   }
 
+  if (p === "/api/consumer/agent/onboarding" && req.method === "GET") {
+    const user = await resolveSupabaseUser(req);
+    if (!user || typeof user.id !== "string" || !user.id) {
+      sendJson(res, 401, { error: "CONSUMER_AGENT_AUTH_REQUIRED", message: "请先登录后查看 Agent 接入状态。" });
+      return true;
+    }
+    await hydrateConsumerAgentGrants();
+    const grants = [...consumerAgentGrants.values()].filter((grant) => grant.userId === user.id);
+    const activeGrants = grants.filter((grant) => !grant.revokedAt);
+    const persistence = getSupabaseStorageAdmin() ? "supabase_or_memory" : "memory";
+    const hasScopedGrant = activeGrants.some((grant) => grant.batchIds.length > 0 || grant.productIds.length > 0);
+    const steps = [
+      {
+        id: "account",
+        label: "账号已登录",
+        status: "ready",
+        detail: "你的账号可以管理自己的 Agent 授权。",
+      },
+      {
+        id: "grant",
+        label: "连接个人 Agent",
+        status: activeGrants.length > 0 ? "ready" : "next",
+        detail: activeGrants.length > 0 ? `已连接 ${activeGrants.length} 个授权。` : "为 CLI、MCP 或其他 AI 工具创建一个授权。",
+      },
+      {
+        id: "scope",
+        label: "限定可读取范围",
+        status: hasScopedGrant ? "ready" : activeGrants.length > 0 ? "next" : "pending",
+        detail: hasScopedGrant ? "至少一个授权已绑定具体批次或产品。" : "建议按批次授权，减少无关数据访问。",
+      },
+      {
+        id: "updates",
+        label: "接收商品更新",
+        status: hasScopedGrant ? "next" : "pending",
+        detail: hasScopedGrant ? "授权后的 Agent 可以查询购买记录、批次更新和使用提醒。" : "先连接并限定一个批次，才能持续接收更新。",
+      },
+    ];
+    sendJson(res, 200, {
+      schemaVersion: "truthpass.consumer-agent.onboarding.v1",
+      userId: user.id,
+      authMode: "supabase_session",
+      persistence,
+      durableGrantPersistence: persistence === "supabase_or_memory",
+      activeGrantCount: activeGrants.length,
+      revokedGrantCount: grants.length - activeGrants.length,
+      steps,
+      scopeCatalog: CONSUMER_AGENT_SCOPES.map((scope) => ({
+        scope,
+        label: scope === "purchases.read" ? "读取我的购买记录" :
+          scope === "updates.read" ? "读取授权批次更新" :
+          scope === "guidance.read" ? "读取商品使用提醒" :
+          scope === "agent.query" ? "让外部 Agent 查询 TruthPass" :
+          "准备购买后反馈",
+      })),
+      recommendedAction: activeGrants.length > 0 ? (hasScopedGrant ? "query_or_watch_updates" : "scope_existing_grant") : "create_grant",
+      dataBoundary: "只返回当前用户自己的购买记录和明确授权的批次；不会授予付款、签名或写链权限。",
+    });
+    return true;
+  }
+
   const consumerGrantMatch = p.match(/^\/api\/consumer\/agent\/grants\/([^/]+)$/);
   if (consumerGrantMatch && req.method === "DELETE") {
     const user = await resolveSupabaseUser(req);
@@ -4743,7 +4803,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       registrationAuthMode: process.env.TRUTHPASS_AGENT_REGISTRATION_TOKEN ? "bearer_token" : "unconfigured_demo",
       dataClass: "demo/synthetic",
       publicUrl: origin,
-      capabilities: ["agent.mcp", "agent.collaborate", "agent.report", "agent.register", "consumer.inspect", "cli.inspect", "cli.explain", "lifecycle.read", "lifecycle.simulate", "chain.status", "wallet.prepare", "wallet.broadcast", "wallet.bind", "evidence.anchor", "verification.record", "audit.finding", "audit.approval", "audit.resolve", "consumer.purchase", "consumer.contribution", "consumer.dispute", "public.standard.read", "public.policy.read", "consumer.credential.issue", "consumer.feedback.submit", "consumer.feedback.prepare", "consumer.feedback.confirm", "agent.search", "agent.query", "agent.query.stream", "consumer.payment.quote", "consumer.payment.alipay", "consumer.payment.paypal", "consumer.agent.profile", "consumer.agent.grants", "consumer.agent.purchases", "consumer.agent.updates", "consumer.agent.guidance", "consumer.agent.query"],
+      capabilities: ["agent.mcp", "agent.collaborate", "agent.report", "agent.register", "consumer.inspect", "cli.inspect", "cli.explain", "lifecycle.read", "lifecycle.simulate", "chain.status", "wallet.prepare", "wallet.broadcast", "wallet.bind", "evidence.anchor", "verification.record", "audit.finding", "audit.approval", "audit.resolve", "consumer.purchase", "consumer.contribution", "consumer.dispute", "public.standard.read", "public.policy.read", "consumer.credential.issue", "consumer.feedback.submit", "consumer.feedback.prepare", "consumer.feedback.confirm", "agent.search", "agent.query", "agent.query.stream", "consumer.payment.quote", "consumer.payment.alipay", "consumer.payment.paypal", "consumer.agent.profile", "consumer.agent.grants", "consumer.agent.onboarding", "consumer.agent.purchases", "consumer.agent.updates", "consumer.agent.guidance", "consumer.agent.query"],
       endpoints: {
         sites: `${origin}/api/sites`,
         site: `${origin}/api/sites/{slug}`,
@@ -4771,6 +4831,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
         feedbackPrepare: `${origin}/api/feedback/prepare`,
         feedbackConfirm: `${origin}/api/feedback/confirm`,
         consumerAgentGrants: `${origin}/api/consumer/agent/grants`,
+        consumerAgentOnboarding: `${origin}/api/consumer/agent/onboarding`,
         consumerAgentProfile: `${origin}/api/consumer/agent/profile`,
         consumerAgentPurchases: `${origin}/api/consumer/agent/purchases`,
         consumerAgentUpdates: `${origin}/api/consumer/agent/updates?batch={batchId}`,
