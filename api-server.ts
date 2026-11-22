@@ -85,6 +85,7 @@ import { DEFAULT_CLI_REFERENCE_REGISTRY } from "./src/cli-reference/v1.js";
 import { EnterprisePilotStore, type EnterpriseEvidenceEnvelope } from "./src/enterprise/pilot-store.js";
 import { prepareMediaEvidence, type MediaKind } from "./src/enterprise/media-intake.js";
 import { reconcileBatch } from "./src/enterprise/reconciliation.js";
+import { validateHuangjingProcess, HUANGJING_PROCESS_SCHEMA, type HuangjingProcessEvent } from "./src/standards/huangjing-nine-steam-nine-dry.js";
 import { createTruthPassMcpHttpHandler } from "./src/mcp/endpoint.js";
 import { handleAgentRegistration } from "./src/web-server.js";
 import {
@@ -4416,6 +4417,35 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
   await lifecycleHydration;
   await chainTxHydration;
 
+  if (p === "/api/standards/huangjing/process/validate" && req.method === "POST") {
+    try {
+      const body = await readBody(req) as Record<string, unknown>;
+      const rawScope = body.scope && typeof body.scope === "object" ? body.scope as Record<string, unknown> : body;
+      const scope = {
+        tenantId: typeof rawScope.tenantId === "string" ? rawScope.tenantId.trim() : "",
+        productId: typeof rawScope.productId === "string" ? rawScope.productId.trim() : "",
+        batchId: typeof rawScope.batchId === "string" ? rawScope.batchId.trim().toUpperCase() : "",
+      };
+      const events = Array.isArray(body.events) ? body.events as HuangjingProcessEvent[] : [];
+      if (!scope.tenantId || !scope.productId || !scope.batchId || !events.length) {
+        sendJson(res, 422, { error: "HUANGJING_PROCESS_SCOPE_AND_EVENTS_REQUIRED", schemaVersion: HUANGJING_PROCESS_SCHEMA, fields: ["tenantId", "productId", "batchId", "events"] });
+        return true;
+      }
+      const validation = validateHuangjingProcess(events, scope);
+      sendJson(res, 200, {
+        schemaVersion: "truthpass.huangjing.process.validation.v1",
+        scope,
+        validation,
+        dataMode: process.env.TRUTHPASS_AGENT_DATA_CLASS === "external" ? "external" : "demo/synthetic",
+        writeBoundary: "read_only_validation",
+        note: "过程核验只说明登记记录是否闭合，不推导疗效、药效或个体适用性。",
+      });
+    } catch (error) {
+      sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid_huangjing_process_payload" });
+    }
+    return true;
+  }
+
   // Configuration driven tenant sites. This in-memory adapter keeps the
   // preview and publish contract usable before the Supabase tenant tables are
   // enabled; production persistence can replace this store without changing
@@ -4803,7 +4833,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       registrationAuthMode: process.env.TRUTHPASS_AGENT_REGISTRATION_TOKEN ? "bearer_token" : "unconfigured_demo",
       dataClass: "demo/synthetic",
       publicUrl: origin,
-      capabilities: ["agent.mcp", "agent.collaborate", "agent.report", "agent.register", "consumer.inspect", "cli.inspect", "cli.explain", "lifecycle.read", "lifecycle.simulate", "chain.status", "wallet.prepare", "wallet.broadcast", "wallet.bind", "evidence.anchor", "verification.record", "audit.finding", "audit.approval", "audit.resolve", "consumer.purchase", "consumer.contribution", "consumer.dispute", "public.standard.read", "public.policy.read", "consumer.credential.issue", "consumer.feedback.submit", "consumer.feedback.prepare", "consumer.feedback.confirm", "agent.search", "agent.query", "agent.query.stream", "consumer.payment.quote", "consumer.payment.alipay", "consumer.payment.paypal", "consumer.agent.profile", "consumer.agent.grants", "consumer.agent.onboarding", "consumer.agent.purchases", "consumer.agent.updates", "consumer.agent.guidance", "consumer.agent.query"],
+      capabilities: ["agent.mcp", "agent.collaborate", "agent.report", "agent.register", "consumer.inspect", "cli.inspect", "cli.explain", "lifecycle.read", "lifecycle.simulate", "chain.status", "wallet.prepare", "wallet.broadcast", "wallet.bind", "evidence.anchor", "verification.record", "audit.finding", "audit.approval", "audit.resolve", "consumer.purchase", "consumer.contribution", "consumer.dispute", "public.standard.read", "public.policy.read", "consumer.credential.issue", "consumer.feedback.submit", "consumer.feedback.prepare", "consumer.feedback.confirm", "agent.search", "agent.query", "agent.query.stream", "consumer.payment.quote", "consumer.payment.alipay", "consumer.payment.paypal", "consumer.agent.profile", "consumer.agent.grants", "consumer.agent.onboarding", "consumer.agent.purchases", "consumer.agent.updates", "consumer.agent.guidance", "consumer.agent.query", "standard.huangjing.process.validate"],
       endpoints: {
         sites: `${origin}/api/sites`,
         site: `${origin}/api/sites/{slug}`,
@@ -4863,6 +4893,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
         cfiManifest: `${origin}/api/cfi/manifest`,
         publicStandard: `${origin}/api/standards`,
         fishOilStandard: `${origin}/api/standards/fish-oil`,
+        huangjingProcessValidate: `${origin}/api/standards/huangjing/process/validate`,
       },
       chain: {
         network: BOT_CHAIN_MAINNET.network,

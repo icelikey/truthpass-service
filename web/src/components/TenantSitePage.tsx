@@ -757,6 +757,13 @@ function TenantDevelopers({ site, locale }: { site: TenantSiteConfig; locale: "z
           <p>{zh ? "把 Skill 文件交给你的 AI，它会知道何时查询、如何引用，以及哪些话不能说。" : "Give the Skill file to your AI so it knows when to query, how to cite, and what it must not claim."}</p>
           <a className="tp-red-btn" href="/downloads/truthpass-agent-skill.md" download>{zh ? "下载 Agent Skill" : "Download Agent Skill"} ↓</a>
         </article>
+        <article className="tenant-panel tenant-account-map">
+          <span className="tp-kicker">{zh ? "账号分工" : "ACCOUNT ROLES"}</span>
+          <h2>{zh ? "每个身份只管自己的事" : "Each identity has one job"}</h2>
+          <ul>
+            {(zh ? ["消费者：看公开记录、绑定购买、接收更新", "商家：导入资料、处理缺口、确认发布", "机构：提交检测或物流证据并签名", "个人 Agent：只读授权范围，不能付款或写链"] : ["Consumer: inspect records, bind purchases, receive updates", "Merchant: import, resolve gaps, confirm publication", "Institution: submit and sign inspection or logistics evidence", "Personal Agent: read its scope, never pay or write chain"]).map((item) => <li key={item}>{item}</li>)}
+          </ul>
+        </article>
       </div>
       <div className="tenant-capability-grid">
         {(zh ? ["自然语言查询", "按批次引用证据", "显示查找和核对过程", "受保护操作等你确认"] : ["Natural-language queries", "Batch-scoped citations", "Visible search trail", "Protected actions await you"]).map((item) => (

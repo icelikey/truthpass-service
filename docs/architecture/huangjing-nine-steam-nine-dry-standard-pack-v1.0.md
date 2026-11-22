@@ -187,3 +187,11 @@ steamingCycles 或 dryingCycles 不等于 9，或者存在未闭合异常时，�
     链上摘要与责任审计
 
 该模板作为第二行业验证样板，先用于结构化采集和专家规则评估，不得在没有真实厂家、设备和责任人时把 demo/synthetic 改成 external。
+
+## 10. 可运行核验入口
+
+当前内核提供只读接口：
+
+    POST /api/standards/huangjing/process/validate
+
+请求携带 `scope` 和过程 `events`，返回 `process_recorded`、`review_required` 或 `process_not_verified`。接口只做批次范围、轮次、时间、重量、证据引用和撤销状态的确定性核验，不写链，也不推导疗效、药效或个体适用性。生产接入时，提交方仍需通过企业网关和机构身份完成认证，再把通过核验的过程事件进入正式证据导入流程。
