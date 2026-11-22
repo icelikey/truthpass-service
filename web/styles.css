@@ -2865,6 +2865,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .merchant-onboarding-steps button:hover, .merchant-onboarding-steps button:focus-visible, .merchant-onboarding-steps button.active { color: var(--text); border-color: rgba(121,224,208,.5); background: rgba(121,224,208,.1); outline: none; }
 .merchant-onboarding-steps b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #071426; background: #79e0d0; font-size: 11px; }
 .merchant-onboarding-steps span { font-size: 10px; line-height: 1.35; }
+.merchant-agent-application { display: grid; align-content: center; gap: 6px; min-width: 180px; }
+.merchant-onboarding-agent-button { padding: 9px 12px; border: 1px solid rgba(121,224,208,.5); border-radius: 999px; color: #071426; background: #79e0d0; cursor: pointer; font-size: 11px; font-weight: 700; }
+.merchant-onboarding-agent-button:hover, .merchant-onboarding-agent-button:focus-visible { background: #a1f0e2; outline: 2px solid rgba(121,224,208,.35); outline-offset: 2px; }
+.merchant-onboarding-agent-button:disabled { opacity: .6; cursor: wait; }
+.merchant-agent-application-error, .merchant-agent-application-success { font-size: 10px; line-height: 1.4; }
+.merchant-agent-application-error { color: #ff9a88; }
+.merchant-agent-application-success { color: #79e0d0; }
 @media (max-width: 900px) { .merchant-onboarding-strip { grid-template-columns: 1fr; margin-inline: 14px; } }
 @media (max-width: 600px) { .merchant-onboarding-steps { grid-template-columns: repeat(2, minmax(0,1fr)); } }
 .merchant-select-control, .merchant-date-control { padding: 10px 13px; border: 1px solid rgba(125,232,232,.2); border-radius: 8px; color: #d8e8f8; background: rgba(20,66,111,.6); font-size: 12px; }
@@ -3878,6 +3885,9 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
 .tenant-panel { padding: 18px; }
 .tenant-panel-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 14px; color: #1b1c1a; }
 .tenant-panel-head span { color: #897f70; font: 11px monospace; }
+.tenant-account-map ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tenant-account-map li { position: relative; padding-left: 15px; color: #736b5e; font-size: 12px; line-height: 1.5; }
+.tenant-account-map li::before { position: absolute; top: .55em; left: 0; width: 6px; height: 6px; border-radius: 50%; background: #2b7d5f; content: ""; }
 .tenant-chat-panel { min-width: 0; }
 .tenant-chat-panel .chat-panel { border: 0; padding: 0; }
 .tenant-evidence-panel { display: grid; align-content: start; gap: 12px; }

@@ -93,6 +93,8 @@ export function MerchantApp({ tenant, locale = "zh" }: { tenant?: TenantSiteConf
   const [agentReply, setAgentReply] = useState("");
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentStatus, setAgentStatus] = useState<{ status?: string; agentMode?: string; model?: string | null; dataMode?: string } | null>(null);
+  const [agentRegistration, setAgentRegistration] = useState<{ status?: string; registrationId?: string; dataClass?: string; nextAction?: string; error?: string } | null>(null);
+  const [agentRegistering, setAgentRegistering] = useState(false);
   const [agentMeta, setAgentMeta] = useState<Pick<ChatEvent, "dataMode" | "contextMode" | "contextSource" | "contextRevision" | "syncedAt" | "traceId"> | null>(null);
   const [lifecycle, setLifecycle] = useState<LifecycleView | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
@@ -121,6 +123,47 @@ export function MerchantApp({ tenant, locale = "zh" }: { tenant?: TenantSiteConf
     return () => URL.revokeObjectURL(url);
   }, [selectedMedia]);
   const siteConsumer = tenant ? `${siteHome}/agent?batch=${encodeURIComponent(activeBatchId)}` : "/";
+
+  const requestMerchantAgent = async () => {
+    setAgentRegistering(true);
+    setAgentRegistration(null);
+    try {
+      const headers = await merchantRequestHeaders(merchantTenantId, true);
+      const response = await fetch("/api/agent/register", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          agentId: `${merchantTenantId}-merchant-agent`,
+          tenantId: merchantTenantId,
+          name: `${merchantBrandName} 商品资料 Agent`,
+          capabilities: ["evidence.import", "evidence.validate", "batch.publish", "feedback.read"],
+        }),
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        status?: string;
+        agent?: { registrationId?: string; dataClass?: string };
+        nextAction?: string;
+        error?: string;
+      };
+      if (!response.ok) {
+        setAgentRegistration({ error: payload.error ?? `HTTP ${response.status}` });
+        return;
+      }
+      setAgentRegistration({
+        status: payload.status,
+        registrationId: payload.agent?.registrationId,
+        dataClass: payload.agent?.dataClass,
+        nextAction: payload.nextAction,
+      });
+    } catch (error) {
+      setAgentRegistration({ error: error instanceof Error ? error.message : "agent_registration_failed" });
+    } finally {
+      setAgentRegistering(false);
+    }
+  };
 
   useEffect(() => {
     if (merchantApiEnabled && authConfigured && !user) {
@@ -470,6 +513,13 @@ export function MerchantApp({ tenant, locale = "zh" }: { tenant?: TenantSiteConf
             </div>
             <div className="merchant-onboarding-steps">
               {[en ? "Create product" : "创建产品", en ? "Import files or API" : "导入文件或 API", en ? "Resolve gaps" : "处理缺口", en ? "Confirm and publish" : "确认后发布"].map((label, index) => <button key={label} type="button" className={index === 0 ? "active" : ""} onClick={() => setTab(index === 1 ? "import" : index === 2 ? "review" : "overview")}><b>{index + 1}</b><span>{label}</span></button>)}
+            </div>
+            <div className="merchant-agent-application">
+              <button type="button" className="merchant-onboarding-agent-button" onClick={() => void requestMerchantAgent()} disabled={agentRegistering}>
+                {agentRegistering ? (en ? "Requesting…" : "正在申请…") : (en ? "Request merchant Agent" : "申请商家 Agent")}
+              </button>
+              {agentRegistration?.error && <span className="merchant-agent-application-error">{agentRegistration.error === "AGENT_REGISTRATION_AUTH_REQUIRED" ? (en ? "Admin registration token is required in production." : "生产环境需要管理员注册凭证。") : agentRegistration.error}</span>}
+              {agentRegistration?.status && <span className="merchant-agent-application-success">{agentRegistration.status === "registered_local" ? (en ? "Demo Agent registered locally." : "演示 Agent 已登记在本机。") : (en ? "Agent registration accepted." : "Agent 申请已受理。")} {agentRegistration.registrationId ? `ID · ${agentRegistration.registrationId.slice(0, 12)}…` : ""}</span>}
             </div>
           </section>
 
