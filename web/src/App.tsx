@@ -23,6 +23,8 @@ import { saveVerificationRecord } from "./lib/supabase";
 import type { VerifyState } from "./types";
 import { PublicPageRouter } from "./PublicPages";
 import { ConsumerExperiencePage } from "./components/ConsumerExperiencePage";
+import { HuangjingEvaluatorPage } from "./components/HuangjingEvaluatorPage";
+import { HuangjingShowcasePage } from "./components/HuangjingShowcasePage";
 import { TenantSitePage } from "./components/TenantSitePage";
 import { getTenantSite } from "./siteConfig";
 
@@ -57,6 +59,8 @@ export default function App() {
   const tenantActiveBatch = tenantSite && tenantBatchQuery.startsWith(`${tenantBatchPrefix}-`) ? tenantBatchQuery : tenantSite?.batch.defaultBatchId ?? null;
   const isMerchantRoute = pathname === "/merchant" || pathname === "/en/merchant";
   const isInstitutionRoute = pathname === "/institution" || pathname === "/en/institution";
+  const isHuangjingRoute = pathname === "/huangjing" || pathname === "/en/huangjing";
+  const isHuangjingShowcaseRoute = pathname === "/huangjing/showcase" || pathname === "/en/huangjing/showcase";
   const queryParams = new URLSearchParams(window.location.search);
   // A QR/deep link normally carries only `?batch=...`. Treat that as the
   // focused consumer experience as well, otherwise a user who scans a batch
@@ -79,7 +83,7 @@ export default function App() {
     } catch {
       // Private browsing can disable sessionStorage; the in-memory flow still works.
     }
-    if (isPublicPageRoute || pathname === "/merchant" || pathname === "/institution" || pathname === "/en/merchant" || pathname === "/en/institution") return;
+    if (isPublicPageRoute || isHuangjingRoute || isHuangjingShowcaseRoute || pathname === "/merchant" || pathname === "/institution" || pathname === "/en/merchant" || pathname === "/en/institution") return;
     const url = new URL(window.location.href);
     if (batchId) url.searchParams.set("batch", batchId);
     else url.searchParams.delete("batch");
@@ -140,6 +144,14 @@ export default function App() {
     if (mode === "signin") await signIn(email, password);
     else await signUp(email, password);
   };
+
+  if (isHuangjingShowcaseRoute) {
+    return <HuangjingShowcasePage />;
+  }
+
+  if (isHuangjingRoute) {
+    return <HuangjingEvaluatorPage />;
+  }
 
   if (isPublicPageRoute) {
     if (pathname === "/cases/rice" || pathname === "/en/cases/rice") {

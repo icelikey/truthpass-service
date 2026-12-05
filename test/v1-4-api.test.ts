@@ -351,6 +351,8 @@ test("customer service exposes status and SSE runtime metadata", async () => {
     assert.equal(status.schemaVersion, "truthpass.agent.status.v1");
     assert.equal(status.status, "degraded");
     assert.equal(status.agentMode, "deterministic_fallback");
+    assert.equal(status.runtimeAgentMode, "deterministic_fallback");
+    assert.equal(status.configuredAgentMode, "deterministic_fallback");
     assert.equal(status.fallbackAvailable, true);
     assert.equal(status.provider, "deterministic");
     assert.equal(status.model, "deterministic-fallback");

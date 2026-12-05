@@ -137,6 +137,8 @@ export const fetchChainStatus = () => getJson<ChainStatusData>("/api/chain/statu
 export const fetchAgentStatus = () => getJson<{
   status: string;
   agentMode: string;
+  runtimeAgentMode?: string;
+  configuredAgentMode?: string;
   providerConfigured?: boolean;
   provider?: string | null;
   model?: string | null;

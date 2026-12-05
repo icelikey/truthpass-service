@@ -75,6 +75,7 @@ function SiteHeader({ site, view, locale }: { site: TenantSiteConfig; view: Tena
           </div>
         </details>
       )}
+      {isAgentConsumerView && <a className="tenant-agent-home-link" href={localizedSiteRoute(site, "home", locale, batchId)}>{zh ? "商品页" : "Product page"}</a>}
       {site.locale.supported.includes(alternateLocale) && <a className="tenant-language-link" href={localeHref}>{zh ? "EN" : "中文"}</a>}
       <a className="tenant-auth-link" href={`${zh ? "/" : "/en"}?view=consumer&auth=1&batch=${encodeURIComponent(batchId)}`}>{zh ? "登录 / 注册" : "Sign in"}</a>
       {!isAgentConsumerView && <a className="tenant-back-link" href={`${zh ? "/" : "/en"}?view=consumer&batch=${encodeURIComponent(batchId)}`}>{zh ? "回到 TruthPass" : "Back to TruthPass"}</a>}
@@ -87,7 +88,7 @@ function SiteStateBar({ site, locale, view, batchId }: { site: TenantSiteConfig;
   const consumerView = view === "home" || view === "agent" || view === "agent-demo" || view === "wallet";
   return (
     <div className="tenant-site-statebar">
-      <span className="tp-demo-ribbon">{site.product.demoMode === "demo/synthetic" ? (zh ? "演示资料 · 不能替代真实商品认证" : "DEMO / SYNTHETIC · NOT CERTIFICATION") : (zh ? "正式资料" : "PRODUCTION DATA")}</span>
+      <span className="tp-demo-ribbon" title={site.product.demoMode === "demo/synthetic" ? (zh ? "当前资料为演示数据，不能替代真实商品认证。" : "This record is synthetic demo data and is not product certification.") : undefined}>{site.product.demoMode === "demo/synthetic" ? (consumerView ? (zh ? "演示资料" : "DEMO RECORD") : (zh ? "演示资料 · 不能替代真实商品认证" : "DEMO / SYNTHETIC · NOT CERTIFICATION")) : (zh ? "正式资料" : "PRODUCTION DATA")}</span>
       {!consumerView && <span>{zh ? `当前页面：${view}` : `Current page: ${view}`}</span>}
       <span>{zh ? `当前批次 ${batchId}` : `Current batch ${batchId}`}</span>
     </div>
@@ -225,13 +226,16 @@ function flowStatus(event: ChatEvent): AgentFlowStatus {
 
 function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | "en" }) {
   const initialBatch = currentBatch(site);
+  const hasExplicitBatch = typeof window !== "undefined" && Boolean(new URLSearchParams(window.location.search).get("batch"));
   const [batchId, setBatchId] = useState(initialBatch);
+  const [batchDraft, setBatchDraft] = useState(initialBatch);
   const [verifyState, setVerifyState] = useState<VerifyState>("idle");
   const [stage, setStage] = useState<ConsumerAgentStage>("idle");
   // A deep link to /agent already identifies the batch. Run one scoped,
   // read-only explanation automatically so the evidence card is useful on
   // first paint instead of appearing empty until the visitor finds a button.
-  const [query, setQuery] = useState<string | null>(initialBatch);
+  const [query, setQuery] = useState<string | null>(hasExplicitBatch ? initialBatch : null);
+  const autoQueryAllowedRef = useRef(hasExplicitBatch);
   const [quickPrompt, setQuickPrompt] = useState<string | null>(null);
   const [agentMeta, setAgentMeta] = useState<{
     agentMode?: string;
@@ -376,9 +380,37 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
       return duplicateActive ? previous : [...previous.slice(-99), item];
     });
   }, []);
+  const changeBatch = useCallback((candidate: string): boolean => {
+    const normalized = candidate.trim().toUpperCase();
+    const scoped = scopedBatch(site, normalized);
+    if (!normalized || scoped !== normalized) {
+      appendFlowEvent({
+        source: overviewSource,
+        label: zh ? "批次不属于当前企业站点" : "Batch is outside this tenant",
+        detail: zh ? `${candidate || "空批次号"} 没有被当前站点允许，请检查包装或切换企业站点。` : `${candidate || "Empty batch"} is not registered for this site. Check the package or switch sites.`,
+        status: "unavailable",
+        batchId,
+        dataMode: site.product.demoMode,
+      });
+      return false;
+    }
+    setBatchId(scoped);
+    setBatchDraft(scoped);
+    autoQueryAllowedRef.current = true;
+    setQuery(scoped);
+    setQuickPrompt(null);
+    setFlowEvents([]);
+    lifecycleRevisionRef.current = undefined;
+    const url = new URL(window.location.href);
+    url.searchParams.set("batch", scoped);
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    window.dispatchEvent(new CustomEvent("truthpass:batch-changed", { detail: { batchId: scoped } }));
+    return true;
+  }, [appendFlowEvent, batchId, overviewSource, site, zh]);
   useEffect(() => {
     const nextBatch = currentBatch(site);
     setBatchId(nextBatch);
+    setBatchDraft(nextBatch);
   }, [site]);
   useEffect(() => {
     let active = true;
@@ -394,7 +426,7 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
       const nextBatch = currentBatch(site);
       setBatchId((previous) => {
         if (previous === nextBatch) return previous;
-        setQuery(nextBatch);
+        setQuery(autoQueryAllowedRef.current ? nextBatch : null);
         setQuickPrompt(null);
         setFlowEvents([]);
         lifecycleRevisionRef.current = undefined;
@@ -599,7 +631,7 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
   }, [appendFlowEvent, batchId, locale, site.product.demoMode]);
   return (
     <main className="tenant-site-main tenant-agent-main">
-      <section className="tenant-section-heading tenant-agent-heading"><div><p className="tp-kicker">{zh ? "先看记录，再决定" : "READ THE RECORD FIRST"}</p><h1>{zh ? "这件货，谁做的？怎么检的？路上有没有断记录？" : "Who made it? How was it tested? Did the record break on the way?"}</h1><p>{zh ? `把包装上的批次号给我，我去找生产、检测、运输和保存记录。查到什么直说，缺什么也直说。` : `Give me the batch number. I will find production, testing, delivery, and storage records, then tell you what is supported and what is missing.`}</p></div><span className="tp-demo-ribbon">{agentRibbon}</span></section>
+      <section className="tenant-section-heading tenant-agent-heading"><div><p className="tp-kicker">{zh ? "先看记录，再决定" : "READ THE RECORD FIRST"}</p><h1>{zh ? "这件货，谁做的？怎么检的？路上有没有断记录？" : "Who made it? How was it tested? Did the record break on the way?"}</h1><p>{zh ? `把包装上的批次号给我，我去找生产、检测、运输和保存记录。查到什么直说，缺什么也直说。` : `Give me the batch number. I will find production, testing, delivery, and storage records, then tell you what is supported and what is missing.`}</p><form className="tenant-agent-batch-switcher" onSubmit={(event) => { event.preventDefault(); changeBatch(batchDraft); }}><label htmlFor="tenant-agent-batch">{zh ? "当前批次" : "Current batch"}</label><input id="tenant-agent-batch" value={batchDraft} onChange={(event) => setBatchDraft(event.target.value.toUpperCase())} /><button className="tp-red-btn" type="submit">{zh ? "换一批" : "Switch"}</button></form></div><span className="tp-demo-ribbon">{agentRibbon}</span></section>
       <section className="tenant-agent-single tenant-panel">
         <div className="tenant-panel-head"><strong>{zh ? "我来查这批货" : "I check this batch"}</strong><span>{batchId}</span></div>
         <p className="tenant-agent-prompt-hint">{zh ? "你可以直接问：这鱼油从哪儿来、检测单怎么看、运输中有没有断记录，或者还缺哪份证明。" : "Ask where it came from, how to read the testing, whether delivery records have gaps, or which proof is missing."}</p>
@@ -620,29 +652,7 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
           onDone={() => { setVerifyState("done"); setStage("evidence_review"); }}
           onMeta={setAgentMeta}
           onFlowEvent={handleFlowEvent}
-          onBatch={(id) => {
-            const scoped = scopedBatch(site, id);
-            if (scoped !== id.trim().toUpperCase()) {
-              appendFlowEvent({
-                source: overviewSource,
-                label: zh ? "批次不属于当前企业站点" : "Batch is outside this tenant",
-                detail: zh ? `${id} 没有被当前站点允许，已保留 ${batchId}。` : `${id} is not allowed for this site; keeping ${batchId}.`,
-                status: "unavailable",
-                batchId,
-                dataMode: site.product.demoMode,
-              });
-              return;
-            }
-            setBatchId(scoped);
-            if (scoped !== batchId) {
-              setFlowEvents([]);
-              lifecycleRevisionRef.current = undefined;
-            }
-            const url = new URL(window.location.href);
-            url.searchParams.set("batch", scoped);
-            window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
-            window.dispatchEvent(new CustomEvent("truthpass:batch-changed", { detail: { batchId: scoped } }));
-          }}
+          onBatch={(id) => { changeBatch(id); }}
           onPurchasePrepared={() => setStage("purchase_prepared")}
           onWalletPending={() => setStage("wallet_pending")}
           onReceiptVerified={() => setStage("receipt_verified")}

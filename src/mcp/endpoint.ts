@@ -13,6 +13,7 @@ export type TruthPassMcpDependencies = {
   lifecycle: (batchId: string, traceId: string) => Promise<unknown>;
   searchBatch: (batchId: string, query: string | undefined, traceId: string) => Promise<unknown>;
   askBatch: (batchId: string, question: string, traceId: string) => Promise<unknown>;
+  evaluateHuangjing?: (input: Record<string, unknown>, traceId: string) => Promise<unknown>;
   protectedAuthorized?: (req: IncomingMessage) => boolean;
 };
 
@@ -83,6 +84,29 @@ const READ_ONLY_TOOLS = [
       type: "object",
       properties: { batchId: { type: "string", minLength: 1 }, question: { type: "string", minLength: 1, maxLength: 1000 } },
       required: ["batchId", "question"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "truthpass.evaluate_huangjing",
+    description: "黄精 L1 消费级避坑规则初筛（价格折损悖论、配料加糖、执行标准、切面/泡水/口感异常、人群适配建议）。只读；不替代化验，不做医疗或疗效宣称。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        productTitle: { type: "string", maxLength: 200 },
+        priceCny: { type: "number", exclusiveMinimum: 0 },
+        netWeightGrams: { type: "number", exclusiveMinimum: 0 },
+        claimsNineSteamNineDry: { type: "boolean" },
+        ingredientsText: { type: "string", maxLength: 500 },
+        standardCode: { type: "string", maxLength: 120 },
+        originText: { type: "string", maxLength: 120 },
+        marketingText: { type: "string", maxLength: 500 },
+        persona: { type: "string", enum: ["general", "elderly_gift", "sugar_control", "daily_tea"] },
+        cutSection: { type: "string", enum: ["unknown", "oily_soft_black", "outer_black_inner_white", "dry_brittle", "surface_powder"] },
+        waterColor: { type: "string", enum: ["unknown", "amber_clear", "ink_black_bleeding", "cloudy_sediment"] },
+        tasteNotes: { type: "string", maxLength: 200 },
+        hasLabReport: { type: "boolean" },
+      },
       additionalProperties: false,
     },
   },
@@ -202,6 +226,10 @@ async function invoke(req: RpcRequest, deps: TruthPassMcpDependencies, traceId: 
 async function invokeTool(name: string, args: Record<string, unknown>, deps: TruthPassMcpDependencies, traceId: string): Promise<unknown> {
   if (PROTECTED_TOOLS.includes(name)) return pendingConfirmation(name, traceId);
   if (name === "truthpass.manifest") return { schemaVersion: "truthpass.mcp.manifest.v1", protocol: "MCP_JSON_RPC", dataMode: "demo/synthetic", readOnly: true, tools: READ_ONLY_TOOLS.map((tool) => tool.name), protectedTools: PROTECTED_TOOLS, manifest: deps.manifest(deps.origin()) };
+  if (name === "truthpass.evaluate_huangjing") {
+    if (!deps.evaluateHuangjing) throw new Error("HUANGJING_EVALUATOR_UNAVAILABLE");
+    return deps.evaluateHuangjing(args, traceId);
+  }
   const batchId = await batchIdFrom(args, deps);
   if (name === "truthpass.inspect_batch") return deps.inspectBatch(batchId, traceId);
   if (name === "truthpass.explain_batch") return deps.explainBatch(batchId, typeof args.question === "string" ? args.question : undefined, traceId);

@@ -449,6 +449,33 @@ export class EnterprisePilotStore {
     return this.loadPublication(tenantId, batchId);
   }
 
+  /**
+   * Resolve a public publication by batch id when the caller does not know the
+   * tenant. This is intentionally limited to published external records so
+   * public consumer surfaces can resolve a shared batch link without exposing
+   * private tenant state or revoked publications.
+   */
+  async findPublishedPublication(batchId: string): Promise<EnterpriseBatchPublication | undefined> {
+    for (const publication of this.#publications.values()) {
+      if (publication.batchId === batchId && publication.status === "published" && publication.dataMode === "external") {
+        return structuredClone(publication);
+      }
+    }
+    if (!persistenceEnabled()) return undefined;
+    await this.ensureSchema();
+    const result = await getDatabasePool().query(
+      `select payload from truthpass_enterprise_batch_publications
+       where batch_id = $1 and status = 'published' and data_mode = 'external'
+       order by published_at desc limit 1`,
+      [batchId],
+    );
+    const payload = result.rows[0]?.payload;
+    if (!payload || typeof payload !== "object") return undefined;
+    const publication = payload as EnterpriseBatchPublication;
+    this.#publications.set(`${publication.tenantId}:${publication.batchId}`, structuredClone(publication));
+    return structuredClone(publication);
+  }
+
   private async loadPublication(tenantId: string, batchId: string): Promise<EnterpriseBatchPublication | undefined> {
     const key = `${tenantId}:${batchId}`;
     const memory = this.#publications.get(key);

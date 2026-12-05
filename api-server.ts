@@ -86,8 +86,25 @@ import { EnterprisePilotStore, type EnterpriseEvidenceEnvelope } from "./src/ent
 import { prepareMediaEvidence, type MediaKind } from "./src/enterprise/media-intake.js";
 import { reconcileBatch } from "./src/enterprise/reconciliation.js";
 import { validateHuangjingProcess, HUANGJING_PROCESS_SCHEMA, type HuangjingProcessEvent } from "./src/standards/huangjing-nine-steam-nine-dry.js";
+import {
+  evaluateHuangjingListing,
+  HUANGJING_CONSUMER_EVAL_SCHEMA,
+  type HuangjingCutSection,
+  type HuangjingListingInput,
+  type HuangjingPersona,
+  type HuangjingWaterColor,
+} from "./src/standards/huangjing-consumer-eval.js";
+import { extractHuangjingFromImage } from "./src/standards/huangjing-vision-extractor.js";
+import { answerHuangjingShowcaseQuestion, buildHuangjingShowcase } from "./src/standards/huangjing-showcase.js";
+import {
+  auditHuangjingAntiFraud,
+  issueHuangjingChallenge,
+  type HuangjingAntiFraudInput,
+} from "./src/standards/huangjing-anti-fraud.js";
+import { buildHuangjingAgentOpenApiSpec } from "./src/standards/huangjing-openapi.js";
 import { createTruthPassMcpHttpHandler } from "./src/mcp/endpoint.js";
 import { handleAgentRegistration } from "./src/web-server.js";
+import { handlePodcastRoomApi } from "./src/podcast-room/api.js";
 import {
   CONSUMER_MODEL_CONTRACT_VERSION,
   CONSUMER_PROMPT_POLICY_VERSION,
@@ -1937,6 +1954,135 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
   return JSON.parse(raw);
 }
 
+async function readBoundedJsonBody(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) throw new Error("请求体过大");
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("请求体必须是 JSON 对象");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+const HUANGJING_VALID_PERSONAS = new Set<HuangjingPersona>(["general", "elderly_gift", "sugar_control", "daily_tea"]);
+const HUANGJING_VALID_CUT_SECTIONS = new Set<HuangjingCutSection>([
+  "unknown",
+  "oily_soft_black",
+  "outer_black_inner_white",
+  "dry_brittle",
+  "surface_powder",
+]);
+const HUANGJING_VALID_WATER_COLORS = new Set<HuangjingWaterColor>([
+  "unknown",
+  "amber_clear",
+  "ink_black_bleeding",
+  "cloudy_sediment",
+]);
+
+function parseHuangjingInput(raw: Record<string, unknown>): HuangjingListingInput {
+  const str = (key: string, maxLen = 400): string | undefined => {
+    const val = raw[key];
+    if (typeof val !== "string") return undefined;
+    const trimmed = val.trim();
+    return trimmed ? trimmed.slice(0, maxLen) : undefined;
+  };
+  const num = (key: string): number | undefined => {
+    const val = raw[key];
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) return val;
+    if (typeof val === "string" && val.trim()) {
+      const parsed = Number(val.trim());
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return undefined;
+  };
+  const personaRaw = str("persona", 40);
+  const cutRaw = str("cutSection", 40);
+  const waterRaw = str("waterColor", 40);
+
+  return {
+    productTitle: str("productTitle", 200),
+    priceCny: num("priceCny"),
+    netWeightGrams: num("netWeightGrams"),
+    claimsNineSteamNineDry: typeof raw.claimsNineSteamNineDry === "boolean" ? raw.claimsNineSteamNineDry : undefined,
+    ingredientsText: str("ingredientsText", 500),
+    standardCode: str("standardCode", 120),
+    originText: str("originText", 120),
+    marketingText: str("marketingText", 500),
+    persona: personaRaw && HUANGJING_VALID_PERSONAS.has(personaRaw as HuangjingPersona) ? (personaRaw as HuangjingPersona) : undefined,
+    cutSection: cutRaw && HUANGJING_VALID_CUT_SECTIONS.has(cutRaw as HuangjingCutSection) ? (cutRaw as HuangjingCutSection) : undefined,
+    waterColor: waterRaw && HUANGJING_VALID_WATER_COLORS.has(waterRaw as HuangjingWaterColor) ? (waterRaw as HuangjingWaterColor) : undefined,
+    tasteNotes: str("tasteNotes", 200),
+    hasLabReport: typeof raw.hasLabReport === "boolean" ? raw.hasLabReport : undefined,
+    imageAttached: typeof raw.imageAttached === "boolean" ? raw.imageAttached : undefined,
+  };
+}
+
+interface HuangjingBlindTestVoteItem {
+  key: string;
+  productTitle: string;
+  brandOrShop: string;
+  priceCny: number | null;
+  votes: number;
+  dataMode: "demo/synthetic" | "user_submitted";
+  updatedAt: string;
+  notes: string[];
+}
+
+const MAX_BLIND_TEST_VOTE_ITEMS = 200;
+const huangjingBlindTestVotes = new Map<string, HuangjingBlindTestVoteItem>([
+  [
+    "某直播间热销九蒸九晒黑芝麻黄精丸 500g",
+    {
+      key: "某直播间热销九蒸九晒黑芝麻黄精丸 500g",
+      productTitle: "某直播间热销“九蒸九晒”黑芝麻黄精丸 500g",
+      brandOrShop: "演示样本 · 直播间爆款型",
+      priceCny: 29.9,
+      votes: 42,
+      dataMode: "demo/synthetic",
+      updatedAt: "2026-11-22T00:00:00.000Z",
+      notes: ["关注糖分与纯黄精占比"],
+    },
+  ],
+  [
+    "新化九制纯黄精切片（无添加糖）250g",
+    {
+      key: "新化九制纯黄精切片（无添加糖）250g",
+      productTitle: "新化九制纯黄精切片（无添加糖）250g",
+      brandOrShop: "演示样本 · 源头白牌型",
+      priceCny: 198,
+      votes: 31,
+      dataMode: "demo/synthetic",
+      updatedAt: "2026-11-22T00:00:00.000Z",
+      notes: ["希望实测多糖含量与二氧化硫残留"],
+    },
+  ],
+  [
+    "礼盒装九华山即食黄精果脯 400g",
+    {
+      key: "礼盒装九华山即食黄精果脯 400g",
+      productTitle: "礼盒装九华山即食黄精果脯 400g",
+      brandOrShop: "演示样本 · 礼盒送长辈型",
+      priceCny: 138,
+      votes: 19,
+      dataMode: "demo/synthetic",
+      updatedAt: "2026-11-22T00:00:00.000Z",
+      notes: ["核查是否蜂蜜/冰糖渍制"],
+    },
+  ],
+]);
+
+function sortedBlindTestVotes(): HuangjingBlindTestVoteItem[] {
+  return [...huangjingBlindTestVotes.values()].sort((a, b) => b.votes - a.votes || b.updatedAt.localeCompare(a.updatedAt));
+}
+
 type RpcReceipt = {
   transactionHash?: string;
   blockNumber?: string;
@@ -3044,8 +3190,9 @@ async function consumerChatWithSlot(req: IncomingMessage, batchId: string, quest
     return;
   }
 
-  const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
-  const externalPublication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+  const fallbackPublicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+  const externalPublication = await enterprisePilotStore.findPublishedPublication(batchId);
+  const publicTenantId = externalPublication?.tenantId ?? fallbackPublicTenantId;
   if (!demoBatchFor(batchId) && externalPublication?.status === "published" && externalPublication.dataMode === "external") {
     // Keep the consumer SSE entry point on the same model and safety path as
     // the JSON Agent API. Previously this branch built a deterministic answer
@@ -3136,6 +3283,12 @@ async function consumerChatWithSlot(req: IncomingMessage, batchId: string, quest
 
 function agentMode(): "model_assisted" | "deterministic_fallback" {
   return resolveAgentProvider().configured ? "model_assisted" : "deterministic_fallback";
+}
+
+function runtimeAgentMode(runtime: CustomerModelRuntime | null = lastCustomerModelRuntime): "model_assisted" | "deterministic_fallback" | "runtime_unknown" {
+  if (runtime?.status === "completed") return "model_assisted";
+  if (runtime) return "deterministic_fallback";
+  return resolveAgentProvider().configured ? "runtime_unknown" : "deterministic_fallback";
 }
 
 
@@ -3513,10 +3666,12 @@ async function runPublicAgentCollaboration(batchId: string, question: string, te
   // demo fixtures. Resolve the tenant explicitly before falling back to the
   // in-process repository so an external batch never gets replaced by demo
   // data with the same batch id.
-  const publicTenantId = tenantId === "demo"
-    ? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo")
-    : tenantId;
-  const publication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+  const fallbackPublicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+  const initialPublicTenantId = tenantId === "demo" ? fallbackPublicTenantId : tenantId;
+  const publication = tenantId === "demo"
+    ? await enterprisePilotStore.findPublishedPublication(batchId)
+    : await enterprisePilotStore.getPublication(initialPublicTenantId, batchId);
+  const publicTenantId = publication?.tenantId ?? initialPublicTenantId;
   if (publication && publication.status === "published" && publication.dataMode === "external") {
     const external = await enterprisePilotStore.evidenceCard(publicTenantId, batchId, question, `public-${Date.now()}`);
     const verification = external.verification;
@@ -3810,8 +3965,8 @@ async function mcpInspectBatch(batchId: string, traceId: string) {
     },
     };
   }
-  const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
-  const publication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+  const publication = await enterprisePilotStore.findPublishedPublication(batchId);
+  const publicTenantId = publication?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo");
   if (publication && publication.status === "published" && publication.dataMode === "external") {
     const evidence = await enterprisePilotStore.listEvidence(publicTenantId, batchId);
     return {
@@ -3831,7 +3986,7 @@ async function mcpInspectBatch(batchId: string, traceId: string) {
         batchId,
         status: publication.verification.status === "accepted_with_scope" ? "accepted" : publication.verification.status,
         dataClass: "external" as const,
-        policy: { id: "fish-oil-quality", version: "v1" },
+        policy: { id: publication.productId === "fish-oil" ? "fish-oil-quality" : "enterprise-evidence-gate", version: "v1" },
         assessment: { status: publication.verification.status, reasons: publication.verification.reasons },
         reasons: publication.verification.reasons,
         evidence: evidence.map((item) => ({ evidenceId: item.evidenceId, kind: item.kind, sourceKind: item.sourceKind, status: item.status, dataMode: item.dataMode })),
@@ -3935,8 +4090,9 @@ function searchBatchKnowledge(batchId: string, query = ""): AgentSearchHit[] {
 
 async function runUnifiedAgentQuery(batchId: string, question: string, traceId: string, locale: "zh" | "en" = "zh") {
   const batch = demoBatchFor(batchId);
-  const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
-  const publication = !batch ? await enterprisePilotStore.getPublication(publicTenantId, batchId) : undefined;
+  const fallbackPublicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+  const publication = !batch ? await enterprisePilotStore.findPublishedPublication(batchId) : undefined;
+  const publicTenantId = publication?.tenantId ?? fallbackPublicTenantId;
   if (!batch && publication?.status === "published" && publication.dataMode === "external") {
     const collaboration = await runPublicAgentCollaboration(batchId, question, publicTenantId);
     const card = collaboration.evidenceCard as Record<string, unknown>;
@@ -3946,6 +4102,7 @@ async function runUnifiedAgentQuery(batchId: string, question: string, traceId: 
     const uncertainties = Array.isArray(card.uncertainties) ? card.uncertainties.filter((item): item is string => typeof item === "string") : [];
     const nextActions = Array.isArray(card.nextActions) ? card.nextActions.filter((item): item is string => typeof item === "string") : [];
     const verifierStatus = String(verification.status ?? "review");
+    const jevDecision = verifierStatus === "accepted" || verifierStatus === "accepted_with_scope" ? "route_to_rule" : "request_more_evidence";
     const chainContext = isChainStatusQuestion(question) ? await buildChainQueryContext(batchId) : undefined;
     const deterministicAnswer = `结论：${String(card.headline ?? "当前批次需要按已发布证据继续复核")}。依据：${facts.slice(0, 3).join("；") || "当前批次已发布证据卡"}。不确定：${uncertainties.join("；") || "请结合证据卡逐项核对"}。下一步：${nextActions.join("；") || "查看证据来源并联系发布方"}。`;
     const modelInput = JSON.stringify({
@@ -3965,7 +4122,7 @@ async function runUnifiedAgentQuery(batchId: string, question: string, traceId: 
         dataMode: "external",
         chainContext,
         verifier: { status: verifierStatus, reasons: Array.isArray(verification.reasons) ? verification.reasons.filter((item): item is string => typeof item === "string") : [] },
-        jev: { decision: verifierStatus === "accepted_with_scope" ? "route_to_rule" : "request_more_evidence", confidence: 1, modelAssisted: false, provider: "deterministic", model: "deterministic-fallback" },
+        jev: { decision: jevDecision, confidence: 1, modelAssisted: false, provider: "deterministic", model: "deterministic-fallback" },
         evidenceIds,
         allowedCitations: [...evidenceIds, "evidence_card", "deterministic_verifier", "product_policy", ...(chainContext ? ["chain_status"] : [])],
         allowedNumbers: modelInput.match(/(?<![A-Za-z])\d+(?:\.\d+)?(?:\s*(?:%|小时|天|mg|g|kg|℃|°C|BOT|元|CNY|USD))?/gi) ?? [],
@@ -4000,7 +4157,7 @@ async function runUnifiedAgentQuery(batchId: string, question: string, traceId: 
         { stage: "reading_batch", status: "completed", hitCount: evidenceIds.length },
         { stage: "retrieval_completed", status: "completed", hitCount: evidenceIds.length },
         { stage: "verifier_checked", status: verifierStatus, reasons: Array.isArray(verification.reasons) ? verification.reasons : [] },
-        { stage: "jev_routed", status: "request_more_evidence", source: "deterministic", model: "deterministic-fallback", live: false },
+        { stage: "jev_routed", status: jevDecision, source: "deterministic", model: "deterministic-fallback", live: false },
         { stage: "model_completed", status: runtimeStatus, providerIssue: modelResult.providerIssue ?? null, providerResponseStatus: modelResult.providerResponseStatus ?? null },
       ],
       retrieval: { query: question, hitCount: evidenceIds.length, hitIds: evidenceIds, hits: [] },
@@ -4017,7 +4174,7 @@ async function runUnifiedAgentQuery(batchId: string, question: string, traceId: 
       runtimeStatus,
       pipelineDetail: {
         verifier: { status: verifierStatus, reasons: Array.isArray(verification.reasons) ? verification.reasons : [] },
-        jev: { decision: "request_more_evidence", confidence: 1, status: "fallback", provider: "deterministic", model: "deterministic-fallback" },
+        jev: { decision: jevDecision, confidence: 1, status: "fallback", provider: "deterministic", model: "deterministic-fallback" },
         deepseek: { status: modelAssisted ? "completed" : modelResult.status === "provider_unavailable" || modelResult.status === "rate_limited" ? "unavailable" : "fallback" },
       },
       lifecycle,
@@ -4115,7 +4272,7 @@ const mcpHttpHandler = createTruthPassMcpHttpHandler({
   knownBatch: async (batchId) => Boolean(
     demoBatchFor(batchId)
     || repository.getBatch(batchId)
-    || (await enterprisePilotStore.getPublication(isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo", batchId))?.status === "published",
+    || (await enterprisePilotStore.findPublishedPublication(batchId))?.status === "published",
   ),
   manifest: (origin) => ({
     schemaVersion: "truthpass.agent.manifest.v1",
@@ -4124,9 +4281,20 @@ const mcpHttpHandler = createTruthPassMcpHttpHandler({
     origin,
     dataMode: "demo/synthetic",
     readOnly: true,
-    capabilities: ["truthpass.manifest", "truthpass.inspect_batch", "truthpass.explain_batch", "truthpass.lifecycle", "truthpass.search", "truthpass.ask"],
+    capabilities: ["truthpass.manifest", "truthpass.inspect_batch", "truthpass.explain_batch", "truthpass.lifecycle", "truthpass.search", "truthpass.ask", "truthpass.evaluate_huangjing"],
     writeBoundary: "protected_tools_return_pending_confirmation",
   }),
+  evaluateHuangjing: async (input, traceId) => {
+    const parsed = parseHuangjingInput(input);
+    const evaluation = evaluateHuangjingListing(parsed);
+    return {
+      schemaVersion: HUANGJING_CONSUMER_EVAL_SCHEMA,
+      traceId,
+      evaluation,
+      dataMode: "l1_screening",
+      writeBoundary: "read_only_screening",
+    };
+  },
   inspectBatch: mcpInspectBatch,
   explainBatch: async (batchId, question, traceId) => {
     const result = await mcpInspectBatch(batchId, traceId);
@@ -4147,16 +4315,16 @@ const mcpHttpHandler = createTruthPassMcpHttpHandler({
     };
   },
   lifecycle: async (batchId, traceId) => {
-    const publication = await enterprisePilotStore.getPublication(isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo", batchId);
+    const publication = await enterprisePilotStore.findPublishedPublication(batchId);
     if (publication?.status === "published" && publication.dataMode === "external") {
       return { schemaVersion: "truthpass.lifecycle.v1", batchId, contextMode: "external_production", contextSource: "enterprise_publication", contextRevision: 1, syncedAt: publication.publishedAt, dataMode: "external", events: [], simulation: null, nextAction: "继续查看公开证据卡", traceId };
     }
     return { ...lifecyclePublicView(batchId), traceId };
   },
   searchBatch: async (batchId, query, traceId) => {
-    const publication = await enterprisePilotStore.getPublication(isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo", batchId);
+    const publication = await enterprisePilotStore.findPublishedPublication(batchId);
     if (publication?.status === "published" && publication.dataMode === "external") {
-      const tenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
+      const tenantId = publication.tenantId;
       const normalizedQuery = (query ?? "").trim().toLowerCase();
       const records = await enterprisePilotStore.listEvidence(tenantId, batchId);
       const hits = records
@@ -4412,6 +4580,7 @@ function validateFeedbackFields(body: Record<string, unknown>): { batchId: strin
 
 export async function handleApi(url: URL, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
   const p = url.pathname;
+  if (await handlePodcastRoomApi(url, req, res)) return true;
   // Ensure the first request observes persisted lifecycle revisions after a
   // process restart.  This promise is already resolved in memory-demo mode.
   await lifecycleHydration;
@@ -4442,6 +4611,185 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       });
     } catch (error) {
       sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid_huangjing_process_payload" });
+    }
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/evaluate" && req.method === "POST") {
+    try {
+      const body = await readBoundedJsonBody(req, 6 * 1024 * 1024);
+      const imageDataUrl = typeof body.imageDataUrl === "string" && body.imageDataUrl.trim() ? body.imageDataUrl.trim() : undefined;
+      const explicitInput = parseHuangjingInput(body);
+      const hasAnySignal = Boolean(
+        imageDataUrl
+        || explicitInput.productTitle
+        || explicitInput.priceCny !== undefined
+        || explicitInput.netWeightGrams !== undefined
+        || explicitInput.ingredientsText
+        || explicitInput.standardCode
+        || explicitInput.originText
+        || explicitInput.marketingText
+        || (explicitInput.cutSection && explicitInput.cutSection !== "unknown")
+        || (explicitInput.waterColor && explicitInput.waterColor !== "unknown")
+        || explicitInput.tasteNotes,
+      );
+      if (!hasAnySignal) {
+        sendJson(res, 422, {
+          error: "HUANGJING_EVALUATE_INPUT_REQUIRED",
+          schemaVersion: HUANGJING_CONSUMER_EVAL_SCHEMA,
+          note: "请至少上传一张商品/配料截图，或填写商品名称、价格、配料表、实物观察中的任意一项。",
+        });
+        return true;
+      }
+
+      const visionResult = await extractHuangjingFromImage(imageDataUrl);
+      const mergedInput: HuangjingListingInput = {
+        ...visionResult.extracted,
+        ...Object.fromEntries(Object.entries(explicitInput).filter(([, value]) => value !== undefined)),
+        imageAttached: Boolean(imageDataUrl || explicitInput.imageAttached),
+      };
+      const evaluation = evaluateHuangjingListing(mergedInput);
+      const headerTraceId = typeof req.headers["x-truthpass-request-id"] === "string" ? req.headers["x-truthpass-request-id"].trim() : "";
+      const traceId = /^[A-Za-z0-9._:-]{3,128}$/.test(headerTraceId)
+        ? headerTraceId
+        : `hj-eval-${createHash("sha256").update(`${Date.now()}:${Math.random()}`).digest("hex").slice(0, 16)}`;
+
+      sendJson(res, 200, {
+        schemaVersion: HUANGJING_CONSUMER_EVAL_SCHEMA,
+        traceId,
+        visionMode: visionResult.visionMode,
+        visionNote: visionResult.note,
+        extracted: visionResult.extracted,
+        evaluation,
+        dataMode: "l1_screening",
+        writeBoundary: "read_only_screening",
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "invalid_huangjing_evaluate_payload";
+      sendJson(res, message === "请求体过大" ? 413 : 400, { error: message });
+    }
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/blind-test-votes" && req.method === "GET") {
+    const items = sortedBlindTestVotes();
+    sendJson(res, 200, {
+      schemaVersion: "truthpass.huangjing.blind-test-votes.v1",
+      totalItems: items.length,
+      items,
+    });
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/openapi.json" && req.method === "GET") {
+    const origin = `${url.protocol}//${url.host}`;
+    sendJson(res, 200, buildHuangjingAgentOpenApiSpec(origin));
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/showcase" && req.method === "GET") {
+    sendJson(res, 200, buildHuangjingShowcase());
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/challenge" && req.method === "POST") {
+    try {
+      const body = await readBody(req);
+      const batchId = typeof body.batchId === "string" && body.batchId.trim() ? body.batchId.trim() : "HJ-2026-001";
+      const cycle = typeof body.cycle === "number" ? body.cycle : Number(body.cycle || 1);
+      sendJson(res, 200, issueHuangjingChallenge(batchId, cycle));
+    } catch (error) {
+      sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid_huangjing_challenge_payload" });
+    }
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/anti-fraud/audit" && req.method === "POST") {
+    try {
+      const body = await readBody(req);
+      const batchId = typeof body.batchId === "string" ? body.batchId.trim() : "";
+      if (!batchId) {
+        sendJson(res, 422, { error: "BATCH_ID_REQUIRED" });
+        return true;
+      }
+      const audit = auditHuangjingAntiFraud(body as unknown as HuangjingAntiFraudInput);
+      sendJson(res, 200, {
+        ...audit,
+        writeBoundary: "read_only_audit",
+      });
+    } catch (error) {
+      sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid_huangjing_anti_fraud_payload" });
+    }
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/showcase/ask" && req.method === "POST") {
+    try {
+      const body = await readBody(req);
+      const question = typeof body.question === "string" ? body.question.trim() : "";
+      if (!question) {
+        sendJson(res, 422, { error: "HUANGJING_QUESTION_REQUIRED", note: "请输入想问的问题" });
+        return true;
+      }
+      const headerTraceId = typeof req.headers["x-truthpass-request-id"] === "string" ? req.headers["x-truthpass-request-id"].trim() : undefined;
+      const result = await answerHuangjingShowcaseQuestion(question, process.env, headerTraceId);
+      sendJson(res, 200, result);
+    } catch (error) {
+      sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid_huangjing_ask_payload" });
+    }
+    return true;
+  }
+
+  if (p === "/api/standards/huangjing/blind-test-vote" && req.method === "POST") {
+    try {
+      const body = await readBody(req);
+      const productTitle = typeof body.productTitle === "string" ? body.productTitle.trim().slice(0, 160) : "";
+      if (!productTitle) {
+        sendJson(res, 422, { error: "PRODUCT_TITLE_REQUIRED" });
+        return true;
+      }
+      const brandOrShop = typeof body.brandOrShop === "string" ? body.brandOrShop.trim().slice(0, 100) : "未注明店铺";
+      const priceCny = typeof body.priceCny === "number" && Number.isFinite(body.priceCny) && body.priceCny > 0 ? Number(body.priceCny.toFixed(2)) : null;
+      const note = typeof body.note === "string" ? body.note.trim().slice(0, 160) : "";
+      const key = productTitle.toLowerCase().replace(/[“”"'`]/g, "").replace(/\s+/g, " ");
+      const nowIso = new Date().toISOString();
+
+      const existing = huangjingBlindTestVotes.get(key);
+      let updated: HuangjingBlindTestVoteItem;
+      if (existing) {
+        existing.votes += 1;
+        existing.updatedAt = nowIso;
+        if (brandOrShop !== "未注明店铺" && existing.brandOrShop === "未注明店铺") existing.brandOrShop = brandOrShop;
+        if (priceCny !== null && existing.priceCny === null) existing.priceCny = priceCny;
+        if (note && !existing.notes.includes(note) && existing.notes.length < 5) existing.notes.push(note);
+        updated = existing;
+      } else {
+        if (huangjingBlindTestVotes.size >= MAX_BLIND_TEST_VOTE_ITEMS) {
+          const oldest = [...huangjingBlindTestVotes.values()].sort((a, b) => a.votes - b.votes || a.updatedAt.localeCompare(b.updatedAt))[0];
+          if (oldest) huangjingBlindTestVotes.delete(oldest.key);
+        }
+        updated = {
+          key,
+          productTitle,
+          brandOrShop,
+          priceCny,
+          votes: 1,
+          dataMode: "user_submitted",
+          updatedAt: nowIso,
+          notes: note ? [note] : [],
+        };
+        huangjingBlindTestVotes.set(key, updated);
+      }
+
+      const items = sortedBlindTestVotes();
+      sendJson(res, 200, {
+        schemaVersion: "truthpass.huangjing.blind-test-votes.v1",
+        item: updated,
+        totalItems: items.length,
+        items,
+      });
+    } catch (error) {
+      sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid_blind_test_vote_payload" });
     }
     return true;
   }
@@ -4536,7 +4884,8 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       batchId: BATCH_ID,
       chainId: BOT_CHAIN_MAINNET.chainId,
       customerServiceStatus: customerServiceStatus(),
-      customerAgentMode: agentMode(),
+      customerAgentMode: runtimeAgentMode(),
+      configuredAgentMode: agentMode(),
       dataClass: "demo/synthetic",
     });
     return true;
@@ -4547,10 +4896,14 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     const persistedRuntime = await loadPersistedCustomerModelRuntime();
     const runtime = lastCustomerModelRuntime ?? persistedRuntime;
     const jevProviderConfig = providerFromEnv();
+    const configuredAgentMode = agentMode();
+    const currentRuntimeMode = runtimeAgentMode(runtime);
     sendJson(res, 200, {
       schemaVersion: "truthpass.agent.status.v1",
       status: customerServiceStatus(),
-      agentMode: agentMode(),
+      agentMode: currentRuntimeMode,
+      runtimeAgentMode: currentRuntimeMode,
+      configuredAgentMode,
       providerConfigured: configuredProvider.configured,
       // provider/model describe the last successful model call when this
       // runtime has one; otherwise they describe the configured candidate.
@@ -4833,7 +5186,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       registrationAuthMode: process.env.TRUTHPASS_AGENT_REGISTRATION_TOKEN ? "bearer_token" : "unconfigured_demo",
       dataClass: "demo/synthetic",
       publicUrl: origin,
-      capabilities: ["agent.mcp", "agent.collaborate", "agent.report", "agent.register", "consumer.inspect", "cli.inspect", "cli.explain", "lifecycle.read", "lifecycle.simulate", "chain.status", "wallet.prepare", "wallet.broadcast", "wallet.bind", "evidence.anchor", "verification.record", "audit.finding", "audit.approval", "audit.resolve", "consumer.purchase", "consumer.contribution", "consumer.dispute", "public.standard.read", "public.policy.read", "consumer.credential.issue", "consumer.feedback.submit", "consumer.feedback.prepare", "consumer.feedback.confirm", "agent.search", "agent.query", "agent.query.stream", "consumer.payment.quote", "consumer.payment.alipay", "consumer.payment.paypal", "consumer.agent.profile", "consumer.agent.grants", "consumer.agent.onboarding", "consumer.agent.purchases", "consumer.agent.updates", "consumer.agent.guidance", "consumer.agent.query", "standard.huangjing.process.validate"],
+      capabilities: ["agent.mcp", "agent.collaborate", "agent.report", "agent.register", "consumer.inspect", "cli.inspect", "cli.explain", "lifecycle.read", "lifecycle.simulate", "chain.status", "wallet.prepare", "wallet.broadcast", "wallet.bind", "evidence.anchor", "verification.record", "audit.finding", "audit.approval", "audit.resolve", "consumer.purchase", "consumer.contribution", "consumer.dispute", "public.standard.read", "public.policy.read", "consumer.credential.issue", "consumer.feedback.submit", "consumer.feedback.prepare", "consumer.feedback.confirm", "agent.search", "agent.query", "agent.query.stream", "consumer.payment.quote", "consumer.payment.alipay", "consumer.payment.paypal", "consumer.agent.profile", "consumer.agent.grants", "consumer.agent.onboarding", "consumer.agent.purchases", "consumer.agent.updates", "consumer.agent.guidance", "consumer.agent.query", "standard.huangjing.process.validate", "standard.huangjing.evaluate"],
       endpoints: {
         sites: `${origin}/api/sites`,
         site: `${origin}/api/sites/{slug}`,
@@ -4894,6 +5247,12 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
         publicStandard: `${origin}/api/standards`,
         fishOilStandard: `${origin}/api/standards/fish-oil`,
         huangjingProcessValidate: `${origin}/api/standards/huangjing/process/validate`,
+        huangjingEvaluate: `${origin}/api/standards/huangjing/evaluate`,
+        huangjingShowcase: `${origin}/api/standards/huangjing/showcase`,
+        huangjingShowcaseAsk: `${origin}/api/standards/huangjing/showcase/ask`,
+        huangjingChallenge: `${origin}/api/standards/huangjing/challenge`,
+        huangjingAntiFraudAudit: `${origin}/api/standards/huangjing/anti-fraud/audit`,
+        huangjingOpenApi: `${origin}/api/standards/huangjing/openapi.json`,
       },
       chain: {
         network: BOT_CHAIN_MAINNET.network,
@@ -5938,8 +6297,8 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       batchId,
       routeDecision: "route_to_rule",
       confidence: 0.94,
-      mode: agentMode(),
-      modelAssisted: agentMode() === "model_assisted",
+      mode: runtimeAgentMode(),
+      modelAssisted: runtimeAgentMode() === "model_assisted",
       passed: gate.status === "accepted",
       verificationStatus: gate.status,
       verificationReasons: gate.reasons,
@@ -6380,8 +6739,8 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     const batchId = decodeURIComponent(publicOverviewMatch[1]).trim().toUpperCase();
     const demoBatch = demoBatchFor(batchId);
     const dbBatch = repository.getBatch(batchId);
-    const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
-    const publication = !demoBatch && !dbBatch ? await enterprisePilotStore.getPublication(publicTenantId, batchId) : undefined;
+    const publication = !demoBatch && !dbBatch ? await enterprisePilotStore.findPublishedPublication(batchId) : undefined;
+    const publicTenantId = publication?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo");
     const externalPublished = publication?.status === "published" && publication.dataMode === "external";
     if (!demoBatch && !dbBatch && !externalPublished) {
       sendJson(res, 404, { error: "unknown_batch", batchId });
@@ -6438,9 +6797,9 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     sendJson(res, 200, {
       schemaVersion: "truthpass.public.batch.overview.v1",
       tenant: {
-        tenantId: tenant?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo"),
-        slug: tenant?.slug ?? (isRiceBatch(batchId) ? "rice-demo" : "fish-oil-demo"),
-        brand: tenant?.brand ?? null,
+        tenantId: externalPublished ? publication!.tenantId : tenant?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo"),
+        slug: externalPublished ? publication!.brandId : tenant?.slug ?? (isRiceBatch(batchId) ? "rice-demo" : "fish-oil-demo"),
+        brand: externalPublished ? publication!.brandId : tenant?.brand ?? null,
       },
       product,
       // `inspection.verification.status` is the parameter/evidence gate only.
@@ -6496,9 +6855,10 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     const batchId = decodeURIComponent(purchaseQuoteMatch[1]).trim().toUpperCase();
     const demo = demoBatchFor(batchId);
     const dbBatch = repository.getBatch(batchId);
-    if (!demo && !dbBatch) { sendJson(res, 404, { error: "unknown_batch", batchId }); return true; }
-    const tenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
-    const productId = demo ? (isRiceBatch(batchId) ? "rice-wuchang" : "fish-oil") : (dbBatch?.productId ?? "");
+    const publication = !demo && !dbBatch ? await enterprisePilotStore.findPublishedPublication(batchId) : undefined;
+    if (!demo && !dbBatch && !publication) { sendJson(res, 404, { error: "unknown_batch", batchId }); return true; }
+    const tenantId = publication?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo");
+    const productId = publication?.productId ?? (demo ? (isRiceBatch(batchId) ? "rice-wuchang" : "fish-oil") : (dbBatch?.productId ?? ""));
     const base = purchaseQuote(batchId);
     const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
     sendJson(res, 200, {
@@ -6516,7 +6876,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       paymentStatus: "payment_pending",
       chainStatus: "not_started",
       note: "支付平台回调与链上购买 receipt 分开核验；任何一个环节未验证都不会显示购买成功。",
-      dataMode: demo ? "demo/synthetic" : (dbBatch?.dataMode ?? "demo/synthetic"),
+      dataMode: publication ? "external" : demo ? "demo/synthetic" : (dbBatch?.dataMode ?? "demo/synthetic"),
     });
     return true;
   }
@@ -6524,13 +6884,16 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
   const purchaseStatusMatch = p.match(/^\/api\/public\/batches\/([^/]+)\/purchase-status\/?$/);
   if (purchaseStatusMatch && req.method === "GET") {
     const batchId = decodeURIComponent(purchaseStatusMatch[1]).trim().toUpperCase();
-    if (!demoBatchFor(batchId) && !repository.getBatch(batchId)) { sendJson(res, 404, { error: "unknown_batch", batchId }); return true; }
+    const publicPublication = !demoBatchFor(batchId) && !repository.getBatch(batchId)
+      ? await enterprisePilotStore.findPublishedPublication(batchId)
+      : undefined;
+    if (!demoBatchFor(batchId) && !repository.getBatch(batchId) && !publicPublication) { sendJson(res, 404, { error: "unknown_batch", batchId }); return true; }
     const payment = await loadPersistedPaymentOrders({ batchId });
     // Receipts survive a service restart through the persisted transaction
     // index. Keep replay fixtures out of this current purchase list.
     const receiptIndex = await receiptIndexForVerification();
     const chain = receiptIndex.filter((item) => item.batchId === batchId && (item.action === "purchase" || item.action === "recordPurchase")).map((item) => ({ txHash: item.txHash, status: item.receiptStatus === "0x1" || item.receiptStatus === "1" ? "mainnet_receipt_verified" : "review_required", eventVerified: item.eventVerified, createdAt: item.createdAt, explorerUrl: item.explorerUrl }));
-    sendJson(res, 200, { schemaVersion: "truthpass.purchase.status.v1", batchId, payments: payment, chain, purchaseConfirmed: chain.some((item) => item.status === "mainnet_receipt_verified"), dataMode: "demo/synthetic" });
+    sendJson(res, 200, { schemaVersion: "truthpass.purchase.status.v1", batchId, payments: payment, chain, purchaseConfirmed: chain.some((item) => item.status === "mainnet_receipt_verified"), dataMode: publicPublication ? "external" : "demo/synthetic" });
     return true;
   }
 
@@ -6541,8 +6904,8 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
     try {
       const demo = demoBatchFor(batchId);
       if (!demo) {
-        const publicTenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
-        const publication = await enterprisePilotStore.getPublication(publicTenantId, batchId);
+        const publication = await enterprisePilotStore.findPublishedPublication(batchId);
+        const publicTenantId = publication?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo");
         if (publication?.status === "published" && publication.dataMode === "external") {
           const evidence = await enterprisePilotStore.listEvidence(publicTenantId, batchId);
           const normalized = query.trim().toLowerCase();
@@ -6588,32 +6951,49 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       const send = (event: unknown) => {
         if (!res.writableEnded && !res.destroyed) res.write("data: " + JSON.stringify(event) + "\n\n");
       };
-      const base = { traceId, batchId, dataMode: "demo/synthetic" as const };
+      const demo = demoBatchFor(batchId);
+      const publication = !demo ? await enterprisePilotStore.findPublishedPublication(batchId) : undefined;
+      const publicTenantId = publication?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo");
+      const streamDataMode: "demo/synthetic" | "external" = publication?.status === "published" && publication.dataMode === "external" ? "external" : "demo/synthetic";
+      const base = { traceId, batchId, dataMode: streamDataMode };
       send({ kind: "begin", intent: "agent_query", ...base });
       send({ kind: "stage", stage: "reading_batch", status: "active", detail: "读取当前批次和公开资料", ...base });
-      const retrieval = searchBatchKnowledge(batchId, question);
+      const retrieval: AgentSearchHit[] = streamDataMode === "external"
+        ? (await enterprisePilotStore.listEvidence(publicTenantId, batchId)).map((item) => ({
+            hitId: `${batchId}:${item.evidenceId}`,
+            title: `${item.kind} · ${item.evidenceId}`,
+            snippet: `来源 ${item.issuerId}，状态 ${item.status}，数据模式 external。`,
+            sourceType: "batch",
+            evidenceIds: [item.evidenceId],
+            dataMode: "external",
+            tenantId: publicTenantId,
+            productId: publication?.productId ?? "",
+            batchId,
+          }))
+        : searchBatchKnowledge(batchId, question);
       send({ kind: "stage", stage: "reading_batch", status: "completed", detail: `检索到 ${retrieval.length} 条当前批次资料`, evidenceIds: [...new Set(retrieval.flatMap((hit) => hit.evidenceIds))], ...base });
       send({ kind: "stage", stage: "retrieval_completed", status: "completed", detail: `已完成当前批次检索：${retrieval.length} 条命中`, evidenceIds: [...new Set(retrieval.flatMap((hit) => hit.evidenceIds))], ...base });
       send({ kind: "stage", stage: "verifier_checked", status: "active", ...base });
       send({ kind: "stage", stage: "jev_routed", status: "active", ...base });
       send({ kind: "stage", stage: "model_started", status: "active", ...base });
       const result = await runUnifiedAgentQuery(batchId, question, traceId, locale);
+      const resultBase = { traceId, batchId, dataMode: result.dataMode === "external" ? "external" as const : "demo/synthetic" as const };
       const resultRecord = result as unknown as Record<string, unknown>;
       const modelRecord = resultRecord.model as { status?: string } | undefined;
-      send({ kind: "stage", stage: "verifier_checked", status: "completed", detail: result.stages.find((stage) => stage.stage === "verifier_checked")?.status, evidenceIds: result.evidenceIds, ...base });
-      send({ kind: "stage", stage: "jev_routed", status: "completed", detail: result.stages.find((stage) => stage.stage === "jev_routed")?.status, evidenceIds: result.evidenceIds, ...base });
+      send({ kind: "stage", stage: "verifier_checked", status: "completed", detail: result.stages.find((stage) => stage.stage === "verifier_checked")?.status, evidenceIds: result.evidenceIds, ...resultBase });
+      send({ kind: "stage", stage: "jev_routed", status: "completed", detail: result.stages.find((stage) => stage.stage === "jev_routed")?.status, evidenceIds: result.evidenceIds, ...resultBase });
       send({
         kind: "stage",
         stage: "model_completed",
         status: result.runtimeStatus ?? (modelRecord?.status === "model_assisted" ? "completed" : "fallback"),
         detail: result.providerIssue ? `${result.providerIssue}${result.providerResponseStatus ? ` · HTTP ${result.providerResponseStatus}` : ""}` : undefined,
         evidenceIds: result.evidenceIds,
-        ...base,
+        ...resultBase,
       });
       const modelStatus = modelRecord?.status ?? "deterministic_fallback";
       send({ ...result, kind: "meta", agentMode: modelStatus === "model_assisted" ? "model_assisted" : "deterministic_fallback", serviceStatus: modelStatus, modelAssisted: modelStatus === "model_assisted", validationStatus: result.validationStatus ?? (modelStatus === "model_assisted" ? "accepted" : "fallback"), validationReasons: result.validationReasons ?? [], pipeline: ["verifier", "jev", "deepseek"], pipelineDetail: result.pipelineDetail });
-      send({ kind: "answer", cls: "plain", text: result.answer, ...base, evidenceIds: result.evidenceIds });
-      send({ kind: "done", ...base, evidenceIds: result.evidenceIds });
+      send({ kind: "answer", cls: "plain", text: result.answer, ...resultBase, evidenceIds: result.evidenceIds });
+      send({ kind: "done", ...resultBase, evidenceIds: result.evidenceIds });
       res.end();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

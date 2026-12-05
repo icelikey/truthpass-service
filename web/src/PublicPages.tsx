@@ -37,6 +37,7 @@ function PublicHeader({ route, active }: { route: PublicRoute; active: "home" | 
         <a className={active === "product" ? "active" : ""} href={links.product}>{zh ? "产品介绍" : "What we build"}</a>
         <a href={zh ? "/?view=consumer#agent" : "/en?view=consumer#agent"}>{zh ? "商品查询" : "Products"}</a>
         <a href={zh ? "/sites/rice-demo" : "/en/sites/rice-demo"}>{zh ? "案例：大米" : "Case: rice"}</a>
+        <a href={zh ? "/huangjing" : "/en/huangjing"}>{zh ? "黄精避坑测评" : "Huangjing Check"}</a>
         <a href={links.merchant} className={active === "merchant" ? "active" : ""}>{zh ? "解决方案" : "Solutions"}</a>
         <a className={route.includes("institution") ? "active" : ""} href={links.institution}>{zh ? "机构入口" : "Institutions"}</a>
         <a href={links.developers} className={active === "developers" ? "active" : ""}>{zh ? "开发者" : "Developers"}</a>
@@ -260,12 +261,12 @@ export function DeveloperPage({ route = "zh-developers" }: { route?: "zh-develop
     setStatus("checking");
     try {
       const response = await fetch("/api/agent/status", { headers: { Accept: "application/json" } });
-      const data = await response.json() as { status?: string; agentMode?: string; dataMode?: string; model?: string };
+      const data = await response.json() as { status?: string; agentMode?: string; runtimeAgentMode?: string; dataMode?: string; model?: string };
       // `degraded` is a healthy public state when the optional model provider
       // is not configured: deterministic evidence answers are still served.
       if (!response.ok || !["ready", "degraded"].includes(data.status ?? "")) throw new Error("unavailable");
       setStatus("ready");
-      setStatusText(`${data.agentMode ?? data.status ?? "ready"} · ${data.model ?? data.dataMode ?? "demo/synthetic"}`);
+      setStatusText(`${data.runtimeAgentMode ?? data.agentMode ?? data.status ?? "ready"} · ${data.model ?? data.dataMode ?? "demo/synthetic"}`);
     } catch {
       setStatus("error");
       setStatusText("");
