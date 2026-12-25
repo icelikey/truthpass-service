@@ -2,15 +2,17 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { DesignPreviewGallery } from "./components/DesignPreviewGallery";
 import { RiceCasePage } from "./components/RiceCasePage";
 
-type PublicRoute = "zh-home" | "zh-product" | "zh-developers" | "zh-institution" | "en-home" | "en-product" | "en-merchant" | "en-institution" | "en-developers";
+type PublicRoute = "zh-home" | "zh-product" | "zh-guide" | "zh-developers" | "zh-institution" | "en-home" | "en-product" | "en-guide" | "en-merchant" | "en-institution" | "en-developers";
 
 const routeMap: Record<PublicRoute, { zh: boolean; home: string; product: string; developers: string; merchant: string; institution: string }> = {
   "zh-home": { zh: true, home: "/", product: "/product", developers: "/developers", merchant: "/merchant", institution: "/institution" },
   "zh-product": { zh: true, home: "/", product: "/product", developers: "/developers", merchant: "/merchant", institution: "/institution" },
+  "zh-guide": { zh: true, home: "/", product: "/product", developers: "/developers", merchant: "/merchant", institution: "/institution" },
   "zh-developers": { zh: true, home: "/", product: "/product", developers: "/developers", merchant: "/merchant", institution: "/institution" },
   "zh-institution": { zh: true, home: "/", product: "/product", developers: "/developers", merchant: "/merchant", institution: "/institution" },
   "en-home": { zh: false, home: "/en", product: "/en/product", developers: "/en/developers", merchant: "/en/merchant", institution: "/en/institution" },
   "en-product": { zh: false, home: "/en", product: "/en/product", developers: "/en/developers", merchant: "/en/merchant", institution: "/en/institution" },
+  "en-guide": { zh: false, home: "/en", product: "/en/product", developers: "/en/developers", merchant: "/en/merchant", institution: "/en/institution" },
   "en-merchant": { zh: false, home: "/en", product: "/en/product", developers: "/en/developers", merchant: "/en/merchant", institution: "/en/institution" },
   "en-institution": { zh: false, home: "/en", product: "/en/product", developers: "/en/developers", merchant: "/en/merchant", institution: "/en/institution" },
   "en-developers": { zh: false, home: "/en", product: "/en/product", developers: "/en/developers", merchant: "/en/merchant", institution: "/en/institution" },
@@ -26,7 +28,7 @@ function Brand({ route, compact = false }: { route: PublicRoute; compact?: boole
     </a>
   );
 }
-function PublicHeader({ route, active }: { route: PublicRoute; active: "home" | "product" | "merchant" | "developers" }) {
+function PublicHeader({ route, active }: { route: PublicRoute; active: "home" | "product" | "guide" | "merchant" | "developers" }) {
   const links = routeMap[route];
   const zh = links.zh;
   return (
@@ -35,6 +37,7 @@ function PublicHeader({ route, active }: { route: PublicRoute; active: "home" | 
       <nav className="tp-public-nav" aria-label={zh ? "主导航" : "Primary navigation"}>
         <a className={active === "home" ? "active" : ""} href={links.home}>{zh ? "首页" : "Home"}</a>
         <a className={active === "product" ? "active" : ""} href={links.product}>{zh ? "产品介绍" : "What we build"}</a>
+        <a className={active === "guide" ? "active" : ""} href={zh ? "/guide" : "/en/guide"}>{zh ? "怎么用" : "How it works"}</a>
         <a href={zh ? "/?view=consumer#agent" : "/en?view=consumer#agent"}>{zh ? "商品查询" : "Products"}</a>
         <a href={zh ? "/sites/rice-demo" : "/en/sites/rice-demo"}>{zh ? "案例：大米" : "Case: rice"}</a>
         <a href={zh ? "/huangjing" : "/en/huangjing"}>{zh ? "黄精避坑测评" : "Huangjing Check"}</a>
@@ -46,8 +49,8 @@ function PublicHeader({ route, active }: { route: PublicRoute; active: "home" | 
       <div className="tp-header-actions">
         <span className="tp-search-mark" aria-hidden="true">⌕</span>
         <div className="tp-language-switch" aria-label={zh ? "语言" : "Language"}>
-          <a className={zh ? "selected" : ""} href={active === "developers" ? "/developers" : active === "merchant" ? "/merchant" : active === "product" ? "/product" : route.includes("institution") ? "/institution" : "/"}>中文</a>
-          <a className={!zh ? "selected" : ""} href={active === "developers" ? "/en/developers" : active === "merchant" ? "/en/merchant" : active === "product" ? "/en/product" : route.includes("institution") ? "/en/institution" : "/en"}>English</a>
+          <a className={zh ? "selected" : ""} href={active === "developers" ? "/developers" : active === "merchant" ? "/merchant" : active === "product" ? "/product" : active === "guide" ? "/guide" : route.includes("institution") ? "/institution" : "/"}>中文</a>
+          <a className={!zh ? "selected" : ""} href={active === "developers" ? "/en/developers" : active === "merchant" ? "/en/merchant" : active === "product" ? "/en/product" : active === "guide" ? "/en/guide" : route.includes("institution") ? "/en/institution" : "/en"}>English</a>
         </div>
         <a className="tp-outline-btn" href={`${zh ? "/" : "/en"}?view=consumer&auth=1#agent`}>{zh ? "登录" : "Sign in"}</a>
       </div>
@@ -55,7 +58,7 @@ function PublicHeader({ route, active }: { route: PublicRoute; active: "home" | 
   );
 }
 
-function PageFrame({ route, active, children, footer = true }: { route: PublicRoute; active: "home" | "product" | "merchant" | "developers"; children: ReactNode; footer?: boolean }) {
+function PageFrame({ route, active, children, footer = true }: { route: PublicRoute; active: "home" | "product" | "guide" | "merchant" | "developers"; children: ReactNode; footer?: boolean }) {
   const zh = routeMap[route].zh;
   return (
     <div className={`tp-public-page ${zh ? "tp-lang-zh" : "tp-lang-en"}`}>
@@ -284,6 +287,23 @@ export function DeveloperPage({ route = "zh-developers" }: { route?: "zh-develop
   </main></PageFrame>;
 }
 
+export function GuidePage({ route = "zh-guide" }: { route?: "zh-guide" | "en-guide" }) {
+  const zh = route === "zh-guide";
+  const consumerSteps = zh
+    ? [["01", "把批次号给我", "扫码或输入包装上的批次号，先锁定这一批货。"], ["02", "问一句人话", "例如“检测结果怎么看？”或“运输有没有断记录？”"], ["03", "看结论和依据", "Agent 会把结论、依据、缺口和下一步分开讲。"]]
+    : [["01", "Give me the batch", "Scan or enter the batch printed on the package."], ["02", "Ask in plain language", "For example, ask how to read the test or whether delivery records have gaps."], ["03", "Read the basis", "The Agent separates the conclusion, evidence, gaps, and next step."]];
+  const businessSteps = zh
+    ? [["01", "建立企业空间", "创建租户和产品，给生产、检测、物流人员分配角色。"], ["02", "接入已有资料", "上传表格、报告、图片或 API 导出，Agent 只做字段整理，不替你补事实。"], ["03", "核验后发布", "Verifier 按规则判断，责任机构签名后，企业再发布批次 Agent。"]]
+    : [["01", "Create a business space", "Create the tenant and product, then assign producer, lab, and logistics roles."], ["02", "Bring existing records", "Upload files or connect APIs. The Agent maps fields but never invents facts."], ["03", "Verify, then publish", "The Verifier runs the rules. Responsible institutions sign before the batch Agent goes public."]];
+  return <PageFrame route={route} active="guide"><main className="tp-guide-main">
+    <section className="tp-guide-hero"><p className="tp-kicker">{zh ? "一分钟上手 · TRUTHPASS" : "START IN ONE MINUTE · TRUTHPASS"}</p><h1>{zh ? <>先查一批货，<br /><span>再决定下一步。</span></> : <>Inspect one batch.<br /><span>Then decide the next step.</span></>}</h1><p>{zh ? "TruthPass 的 Agent 不替你做承诺，它把已经登记的生产、检测、运输和购买资料查出来，讲清楚哪里有依据、哪里还缺确认。" : "TruthPass does not make promises for a product. Its Agent finds registered production, testing, delivery, and purchase records, then tells you what is supported and what still needs confirmation."}</p><div className="tp-guide-actions"><a className="tp-red-btn" href="/sites/fish-oil-demo/agent-demo?batch=FO-2026-001">{zh ? "直接查鱼油批次" : "Inspect the fish-oil batch"} →</a><a className="tp-paper-btn" href={zh ? "/developers" : "/en/developers"}>{zh ? "接入自己的 Agent" : "Connect your own Agent"} →</a></div></section>
+    <section className="tp-guide-section"><div className="tp-section-head"><div><p className="tp-kicker">{zh ? "普通用户" : "FOR CONSUMERS"}</p><h2>{zh ? "不用学术语，三步看懂一批货" : "No jargon. Three steps to understand a batch."}</h2></div><span>{zh ? "公开只读" : "PUBLIC READ-ONLY"}</span></div><div className="tp-guide-step-grid">{consumerSteps.map(([n, title, body]) => <article key={n}><span>{n}</span><h3>{title}</h3><p>{body}</p></article>)}</div></section>
+    <section className="tp-guide-section tp-guide-business"><div className="tp-section-head"><div><p className="tp-kicker">{zh ? "企业客户" : "FOR BUSINESSES"}</p><h2>{zh ? "把产品说明书变成会查资料的商品 Agent" : "Turn the product manual into a product Agent."}</h2></div><span>{zh ? "企业负责确认" : "THE BUSINESS OWNS CONFIRMATION"}</span></div><div className="tp-guide-step-grid">{businessSteps.map(([n, title, body]) => <article key={n}><span>{n}</span><h3>{title}</h3><p>{body}</p></article>)}</div><div className="tp-guide-boundary"><strong>{zh ? "Agent 能确认什么？" : "What can the Agent confirm?"}</strong><p>{zh ? "Agent 可以发起查询、调用 Verifier、展示规则结果和列出缺口。它不能替检测机构签名，不能把演示数据说成认证，也不能替用户付款或写链。最终确认由有责任的企业、检测机构或物流方完成。" : "The Agent can start a query, call the Verifier, show rule results, and list gaps. It cannot sign for a lab, turn demo data into certification, or pay or write to the chain for a user. The responsible business, lab, or logistics party makes the final confirmation."}</p></div></section>
+    <section className="tp-guide-section"><div className="tp-section-head"><div><p className="tp-kicker">{zh ? "独立 Agent" : "YOUR OWN AGENT"}</p><h2>{zh ? "你自己的 AI 也能查同一份记录" : "Your own AI can read the same record."}</h2></div></div><div className="tp-guide-agent-grid"><article><span className="tp-kicker">MCP</span><h3>{zh ? "给 ChatGPT、Claude 或内部 Agent" : "For ChatGPT, Claude, or an internal Agent"}</h3><p>{zh ? "把 MCP 地址加入你的工具配置，Agent 就能查询公开批次、证据和下一步。" : "Add the MCP endpoint to your tool configuration so your Agent can inspect public batches and evidence."}</p><code>https://truthpass-service.vercel.app/mcp</code></article><article><span className="tp-kicker">CLI</span><h3>{zh ? "给开发和运营脚本" : "For development and operations"}</h3><p>{zh ? "安装 CLI 后，一条命令读取批次并输出可回看的 traceId。" : "Install the CLI and inspect a batch with one command and a traceable result."}</p><code>truthpass inspect --remote https://truthpass-service.vercel.app --batch FO-2026-001</code></article><article><span className="tp-kicker">权限</span><h3>{zh ? "个人资料只给被授权的 Agent" : "Personal data stays scoped"}</h3><p>{zh ? "个人 Agent 只能读取用户自己的购买、授权批次和使用提醒，不能付款、签名或写链。" : "A personal Agent reads only the user's purchases, authorized batches, and guidance. It cannot pay, sign, or write to the chain."}</p><a className="tp-text-link" href={zh ? "/sites/fish-oil-demo/agent?batch=FO-2026-001" : "/en/sites/fish-oil-demo/agent?batch=FO-2026-001"}>{zh ? "去连接我的 Agent" : "Connect my Agent"} →</a></article></div></section>
+    <section className="tp-guide-section tp-guide-compare"><div className="tp-section-head"><div><p className="tp-kicker">{zh ? "我们借鉴什么" : "WHAT WE BORROW"}</p><h2>{zh ? "把成熟产品的清楚，放进商品验证" : "Borrow clarity from products people already trust."}</h2></div></div><div className="tp-guide-compare-grid">{(zh ? [["GS1 Digital Link", "用二维码把商品身份和数字资料连起来", "TruthPass 继续往前做批次级证据和 Agent 解释。"], ["Open Food Facts", "让消费者能读懂公开的商品字段", "TruthPass 增加来源、规则、缺口和责任边界。"], ["Patagonia Footprint", "把供应链过程讲给消费者听", "TruthPass 用同一批次串起生产、检测、购买和反馈。"], ["Apple 产品页", "首屏先讲用户能做什么", "TruthPass 首屏先查一批货，再把技术细节放到依据里。"]] : [["GS1 Digital Link", "Connect a product identity to digital information", "TruthPass adds batch evidence and Agent explanations."], ["Open Food Facts", "Make product fields legible to consumers", "TruthPass adds sources, rules, gaps, and responsibility."], ["Patagonia Footprint", "Show the supply chain as a public story", "TruthPass connects production, purchase, and feedback by batch."], ["Apple product pages", "Lead with what the user can do", "TruthPass leads with one batch check, then reveals technical detail."]]).map(([name, insight, application]) => <article key={name}><strong>{name}</strong><p>{insight}</p><small>{application}</small></article>)}</div></section>
+  </main></PageFrame>;
+}
+
 const platformBatchRoutes: Record<string, { zh: string; en: string }> = {
   "FO-2026-001": { zh: "/sites/fish-oil-demo/agent-demo?batch=FO-2026-001", en: "/en/sites/fish-oil-demo/agent-demo?batch=FO-2026-001" },
   "RC-2026-001": { zh: "/sites/rice-demo/agent?batch=RC-2026-001", en: "/en/sites/rice-demo/agent?batch=RC-2026-001" },
@@ -483,6 +503,8 @@ export function PublicPageRouter({ pathname }: { pathname: string }) {
   if (pathname === "/en/cases/rice") return <RiceCasePage locale="en" />;
   if (pathname === "/product") return <ProductIntroPage route="zh-product" />;
   if (pathname === "/en/product") return <ProductIntroPage route="en-product" />;
+  if (pathname === "/guide") return <GuidePage />;
+  if (pathname === "/en/guide") return <GuidePage route="en-guide" />;
   if (pathname === "/") return <ChineseLandingPage />;
   if (pathname === "/developers") return <DeveloperPage />;
   if (pathname === "/en/developers") return <DeveloperPage route="en-developers" />;

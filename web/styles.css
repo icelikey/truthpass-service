@@ -3825,6 +3825,17 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
 .tenant-agent-howto-steps span { color: #aaa49a; font-size: 11px; line-height: 1.4; }
 .tenant-agent-howto-link { margin-top: 14px; padding: 0; border: 0; color: #e0c58b; background: transparent; font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.4; cursor: pointer; text-align: left; }
 .tenant-agent-howto-link:hover { color: #f4dfb1; text-decoration: underline; text-underline-offset: 3px; }
+.tenant-agent-proof-guide { max-width: 960px; margin: 14px auto 0; padding: 15px 17px; border: 1px solid rgba(91,184,163,.28); border-radius: 12px; background: rgba(58,132,111,.08); }
+.tenant-agent-proof-guide-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.tenant-agent-proof-guide-head > div { display: grid; gap: 4px; }
+.tenant-agent-proof-guide-head strong { color: #f4efe4; font: 600 16px/1.25 Georgia, serif; }
+.tenant-agent-proof-guide-head > span { color: #9bd7c6; font-size: 11px; }
+.tenant-agent-proof-guide-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 13px; }
+.tenant-agent-proof-guide-grid article { display: grid; grid-template-columns: 25px 1fr; gap: 9px; align-items: start; }
+.tenant-agent-proof-guide-grid article > b { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; color: #17231f; background: #8bd6c0; font: 700 12px/1 Arial, sans-serif; }
+.tenant-agent-proof-guide-grid strong { color: #e0fff4; font-size: 12px; }
+.tenant-agent-proof-guide-grid p { margin: 4px 0 0; color: #b4c9c2; font-size: 11px; line-height: 1.5; }
+.tenant-agent-proof-guide-note { margin: 13px 0 0; color: #d7c7a4; font-size: 11px; line-height: 1.5; }
 .tenant-agent-single { max-width: 900px; margin: 0 auto; }
 .tenant-agent-single .chat-panel { border: 0; box-shadow: none; background: transparent; }
 .tenant-agent-single .chat-quick-minimal { padding-top: 8px; }
@@ -3924,6 +3935,11 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
 .tenant-account-map ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .tenant-account-map li { position: relative; padding-left: 15px; color: #736b5e; font-size: 12px; line-height: 1.5; }
 .tenant-account-map li::before { position: absolute; top: .55em; left: 0; width: 6px; height: 6px; border-radius: 50%; background: #2b7d5f; content: ""; }
+.tenant-agent-verification-contract { grid-column: span 2; }
+.tenant-agent-result-list { display: grid; gap: 7px; margin-top: 12px; }
+.tenant-agent-result-list span { display: flex; flex-wrap: wrap; gap: 6px 10px; padding-bottom: 7px; border-bottom: 1px solid rgba(96,78,47,.14); color: #736b5e; font-size: 11px; line-height: 1.4; }
+.tenant-agent-result-list b { min-width: 70px; color: #2b7d5f; }
+.tenant-agent-verification-contract > small { display: block; margin-top: 12px; color: #8a5b2c; line-height: 1.5; }
 .tenant-chat-panel { min-width: 0; }
 .tenant-chat-panel .chat-panel { border: 0; padding: 0; }
 .tenant-evidence-panel { display: grid; align-content: start; gap: 12px; }
@@ -3975,6 +3991,7 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
 .tenant-lifecycle-mini-item.synced, .tenant-lifecycle-mini-item.verified { border-color: rgba(43,125,95,.42); }
 .tenant-lifecycle-mini-item.awaiting_user, .tenant-lifecycle-mini-item.pending { border-color: rgba(177,138,69,.52); }
 @media (max-width: 720px) { .tenant-usage-grid { grid-template-columns: 1fr; } .tenant-usage-panel, .tenant-lifecycle-strip { padding: 13px; } .tenant-agent-howto { padding: 13px; } .tenant-agent-howto-steps { grid-template-columns: 1fr; gap: 10px; } }
+@media (max-width: 720px) { .tenant-agent-proof-guide { padding: 13px; } .tenant-agent-proof-guide-head { display: block; } .tenant-agent-proof-guide-head > span { display: block; margin-top: 6px; } .tenant-agent-proof-guide-grid { grid-template-columns: 1fr; gap: 10px; } .tenant-agent-verification-contract { grid-column: auto; } }
 @media (max-width: 820px) { .tenant-context-drawer { grid-template-columns: 1fr; } .tenant-agent-actions { align-items: flex-start; flex-direction: column; } .tenant-agent-grant-row { align-items: flex-start; flex-direction: column; } .tenant-agent-grant-row .tp-link-btn { align-self: flex-end; } }
 .tp-platform-visual { display: block; width: min(100%, 300px); margin: 0 auto 14px; border: 1px solid rgba(200,163,106,.35); border-radius: 6px; opacity: .88; }
 .tp-route-missing { min-height: 100vh; display: grid; place-content: center; gap: 12px; padding: 24px; color: #f4efe4; background: #151513; text-align: center; }
@@ -4190,6 +4207,15 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
 .agent-demo-chain-events code { color:#628079; font-size:9px; }
 .agent-demo-chain-events p { margin:0; color:#85837a; font-size:11px; }
 .agent-demo-boundary { margin:13px 13px 0; padding:11px; border-left:3px solid #d79f4e; color:#7d622f; background:#fff3d8; font-size:10px; line-height:1.5; }
+.agent-demo-verification-result { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; padding:16px; border:1px solid #b7d7cb; border-left:4px solid #2c9c88; border-radius:10px; background:#f4fbf3; }
+.agent-demo-verification-result.review { border-color:#e4c78a; border-left-color:#d49d45; background:#fff8e8; }
+.agent-demo-verification-result.rejected { border-color:#e4a193; border-left-color:#c95d4d; background:#fff3ef; }
+.agent-demo-verification-result h2 { margin:5px 0 6px; color:#193c40; font:600 20px/1.2 Georgia,"Songti SC",serif; }
+.agent-demo-verification-result p { margin:0; color:#5d6d6b; font-size:12px; line-height:1.55; }
+.agent-demo-verification-meta { display:grid; gap:7px; min-width:180px; }
+.agent-demo-verification-meta span { color:#7a8178; font-size:10px; }
+.agent-demo-verification-meta b, .agent-demo-verification-meta code { display:block; margin-top:2px; color:#244d4d; font:600 11px/1.4 var(--font-num,monospace); }
+@media (max-width: 720px) { .agent-demo-verification-result { flex-direction:column; } .agent-demo-verification-meta { min-width:0; width:100%; grid-template-columns:repeat(3,minmax(0,1fr)); } }
 .agent-demo-evidence-grid { max-width:1450px; margin:0 auto 14px; padding:17px clamp(13px,2.2vw,24px) 20px; }
 .agent-demo-section-title { display:flex; align-items:end; justify-content:space-between; gap:14px; margin-bottom:12px; }
 .agent-demo-section-title h2 { margin:5px 0 0; color:#19383d; font:600 21px/1.1 Georgia,"Songti SC",serif; }
@@ -5267,4 +5293,44 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
   font-size: 13px;
   line-height: 1.6;
   color: #beb9ae;
+}
+
+/* Plain-language operation guide. Keep the guide useful before a visitor
+   understands Verifier, JEV, or chain terminology. */
+.tp-guide-main { max-width: 1240px; margin: 0 auto; padding: 42px clamp(18px, 4vw, 58px) 88px; }
+.tp-guide-hero { display: grid; gap: 14px; max-width: 880px; padding: 34px 0 46px; }
+.tp-guide-hero h1 { margin: 0; color: #f4efe4; font: 500 clamp(38px, 6vw, 72px)/1.02 Georgia, "Songti SC", serif; letter-spacing: -.055em; }
+.tp-guide-hero h1 span { color: #e4ba6d; }
+.tp-guide-hero > p:not(.tp-kicker) { max-width: 760px; margin: 0; color: #c1cbc4; font-size: 16px; line-height: 1.75; }
+.tp-guide-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 9px; }
+.tp-guide-section { margin-top: 24px; padding: 26px 0 30px; border-top: 1px solid rgba(224, 197, 140, .22); }
+.tp-guide-section .tp-section-head { margin-bottom: 18px; }
+.tp-guide-section .tp-section-head h2 { color: #f4efe4; }
+.tp-guide-section .tp-section-head > span { color: #bca26d; font-size: 11px; letter-spacing: .08em; }
+.tp-guide-step-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tp-guide-step-grid article, .tp-guide-agent-grid article, .tp-guide-compare-grid article { min-height: 150px; padding: 18px; border: 1px solid rgba(224, 197, 140, .22); border-radius: 8px; background: rgba(255, 251, 242, .045); }
+.tp-guide-step-grid article > span { color: #2eb4aa; font: 700 25px/1 Georgia, serif; }
+.tp-guide-step-grid h3, .tp-guide-agent-grid h3 { margin: 20px 0 7px; color: #f3ecdd; font-size: 17px; }
+.tp-guide-step-grid p, .tp-guide-agent-grid p, .tp-guide-compare-grid p { margin: 0; color: #b7c2bb; font-size: 13px; line-height: 1.65; }
+.tp-guide-business { padding-bottom: 24px; }
+.tp-guide-boundary { margin-top: 14px; padding: 16px 18px; border-left: 3px solid #dba64e; background: rgba(219, 166, 78, .10); }
+.tp-guide-boundary strong { color: #f0c778; font-size: 15px; }
+.tp-guide-boundary p { margin: 7px 0 0; color: #d7d0c2; font-size: 13px; line-height: 1.7; }
+.tp-guide-agent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tp-guide-agent-grid .tp-kicker { color: #57c3b8; }
+.tp-guide-agent-grid code { display: block; margin-top: 14px; overflow-wrap: anywhere; color: #f0c778; font: 11px/1.5 var(--font-num, monospace); }
+.tp-guide-agent-grid .tp-text-link { display: inline-block; margin-top: 14px; }
+.tp-guide-compare-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tp-guide-compare-grid article { min-height: 165px; }
+.tp-guide-compare-grid strong { color: #f0c778; font-size: 15px; }
+.tp-guide-compare-grid small { display: block; margin-top: 14px; color: #79c4b8; font-size: 11px; line-height: 1.5; }
+@media (max-width: 900px) {
+  .tp-guide-step-grid, .tp-guide-agent-grid { grid-template-columns: 1fr; }
+  .tp-guide-compare-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .tp-guide-main { padding-top: 24px; }
+  .tp-guide-hero { padding-top: 22px; }
+  .tp-guide-hero h1 { font-size: 42px; }
+  .tp-guide-compare-grid { grid-template-columns: 1fr; }
 }

@@ -648,7 +648,19 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
             <article><b>2</b><strong>{zh ? "问你最关心的" : "Ask what matters"}</strong><span>{zh ? "直接问来源、检测、运输或还缺什么。" : "Ask about origin, testing, delivery, or missing records."}</span></article>
             <article><b>3</b><strong>{zh ? "决定要不要继续" : "Choose your next step"}</strong><span>{zh ? "看依据和缺口，再决定购买、找商家或持续接收更新。" : "Review the evidence and gaps before buying, contacting the merchant, or watching updates."}</span></article>
           </div>
-          <button type="button" className="tenant-agent-howto-link" onClick={() => setGrantOpen(true)}>{zh ? "想让自己的 Agent 持续盯住这批？先看授权方式 →" : "Want your own Agent to keep watch? See authorization →"}</button>
+          <button type="button" className="tenant-agent-howto-link" onClick={() => setGrantOpen(true)}>{zh ? "接入你自己的 Agent，持续盯住这批 →" : "Connect your own Agent and keep watch →"}</button>
+        </section>
+        <section className="tenant-agent-proof-guide" aria-label={zh ? "Agent 能确认到哪一步" : "What the Agent can confirm"}>
+          <div className="tenant-agent-proof-guide-head">
+            <div><span className="tp-kicker">{zh ? "先说清楚边界" : "KNOW THE BOUNDARY"}</span><strong>{zh ? "Agent 能帮你确认到哪一步？" : "What can the Agent actually confirm?"}</strong></div>
+            <span>{zh ? "查资料 · 做核验 · 等责任方确认" : "Read · check · wait for the accountable party"}</span>
+          </div>
+          <div className="tenant-agent-proof-guide-grid">
+            <article><b>1</b><div><strong>{zh ? "查资料" : "Read the record"}</strong><p>{zh ? "把当前批次的生产、检测、运输、保存和购买记录找出来。" : "Find production, testing, delivery, storage, and purchase records for this batch."}</p></div></article>
+            <article><b>2</b><div><strong>{zh ? "做核验" : "Run the checks"}</strong><p>{zh ? "按已发布规则给出通过、待复核或不建议，并列出缺口。" : "Apply the published rules and show accepted, review, or do-not-recommend with the gaps."}</p></div></article>
+            <article><b>3</b><div><strong>{zh ? "等责任方确认" : "Wait for accountability"}</strong><p>{zh ? "商家、检测机构或物流方负责签名；钱包和链上 receipt 负责确认动作。" : "Merchants, labs, or logistics providers sign their records. Wallets and receipts confirm actions."}</p></div></article>
+          </div>
+          <p className="tenant-agent-proof-guide-note">{zh ? "Agent 负责查清和解释，不能替商家、检测机构或监管方承担认证责任。" : "The Agent explains what is recorded. It does not replace a merchant, lab, or regulator."}</p>
         </section>
         <ChatPanel
           onStart={() => { setVerifyState("running"); setStage("searching"); }}
@@ -741,9 +753,9 @@ function TenantDevelopers({ site, locale }: { site: TenantSiteConfig; locale: "z
     <main className="tenant-site-main">
       <section className="tenant-section-heading">
         <div>
-          <p className="tp-kicker">MCP · CLI · AGENT</p>
-          <h1>{zh ? "让你的 AI 直接查到商品依据。" : "Let your AI query the product record directly."}</h1>
-          <p>{zh ? "不用先学习 TruthPass 的技术名词。把连接地址或 Skill 交给你的 AI，它就能按批次查询、解释来源，并在需要签名时停下来等你确认。" : "Your AI does not need to learn TruthPass internals first. Give it the endpoint or Skill; it can query a batch, explain sources, and pause for your confirmation before protected actions."}</p>
+          <p className="tp-kicker">{zh ? "你的 Agent 也能接入" : "BRING YOUR OWN AGENT"}</p>
+          <h1>{zh ? "把 TruthPass 接到你自己的 Agent。" : "Connect TruthPass to your own Agent."}</h1>
+          <p>{zh ? "把 MCP 地址、CLI 命令或 Skill 交给你的 AI，它就能按批次查询、解释来源、返回核验结果，并在需要签名时停下来等你确认。" : "Give your AI the MCP endpoint, CLI command, or Skill. It can query a batch, explain sources, return verification results, and pause before a signature is required."}</p>
         </div>
         <span className="tp-demo-ribbon">{site.agent.enabled ? (zh ? "Agent 已启用" : "Agent enabled") : (zh ? "Agent 未启用" : "Agent disabled")}</span>
       </section>
@@ -776,6 +788,18 @@ function TenantDevelopers({ site, locale }: { site: TenantSiteConfig; locale: "z
           <ul>
             {(zh ? ["消费者：看公开记录、绑定购买、接收更新", "商家：导入资料、处理缺口、确认发布", "机构：提交检测或物流证据并签名", "个人 Agent：只读授权范围，不能付款或写链"] : ["Consumer: inspect records, bind purchases, receive updates", "Merchant: import, resolve gaps, confirm publication", "Institution: submit and sign inspection or logistics evidence", "Personal Agent: read its scope, never pay or write chain"]).map((item) => <li key={item}>{item}</li>)}
           </ul>
+        </article>
+        <article className="tenant-panel tenant-agent-verification-contract">
+          <span className="tp-kicker">{zh ? "验证结果" : "VERIFICATION RESULT"}</span>
+          <h2>{zh ? "Agent 会返回什么" : "What the Agent returns"}</h2>
+          <p>{zh ? "每次查询都带着同一批次的核验结果，方便你在聊天、CLI 或企业后台交叉检查。" : "Every query carries the same batch-scoped result so chat, CLI, and the business console can be checked against each other."}</p>
+          <div className="tenant-agent-result-list">
+            <span><b>{zh ? "核验状态" : "Verifier"}</b>{zh ? "通过 / 待复核 / 不建议" : "accepted / review / do-not-recommend"}</span>
+            <span><b>{zh ? "证据范围" : "Evidence"}</b>{zh ? "当前批次 evidenceIds" : "current-batch evidenceIds"}</span>
+            <span><b>{zh ? "数据模式" : "Data mode"}</b>{zh ? "demo/synthetic 或 external" : "demo/synthetic or external"}</span>
+            <span><b>Trace ID</b>{zh ? "可回放一次查询" : "replay one query run"}</span>
+          </div>
+          <small>{zh ? "Agent 可以确认登记资料和规则结果，不能把缺失资料变成真实认证。" : "The Agent can confirm registered records and rule results. Missing records never become certification."}</small>
         </article>
       </div>
       <div className="tenant-capability-grid">
