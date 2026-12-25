@@ -102,6 +102,15 @@ test("published external batch keeps external context throughout query stream", 
     });
     assert.ok(publish.status === 200 || publish.status === 201, await publish.text());
 
+    const quote = await fetch(`${baseUrl}/api/public/batches/FO-REAL-STREAM-001/purchase-quote`);
+    const quoteBody = await quote.json() as Record<string, any>;
+    assert.equal(quote.status, 200);
+    assert.equal(quoteBody.dataMode, "external");
+    assert.equal(quoteBody.tenantId, "tenant-fish-oil-demo");
+    assert.equal(quoteBody.productId, "fish-oil");
+    assert.equal(quoteBody.status, "quote_ready");
+    assert.equal(quoteBody.chainStatus, "not_started");
+
     const response = await fetch(`${baseUrl}/api/agent/query/stream`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-truthpass-request-id": "stream-query-001" },

@@ -77,7 +77,7 @@ A production release can proceed for the demo surface after the tracked deployme
 
 ## Second audit after hardening and shadow-memory changes
 
-The post-change test suite passed 260 tests with zero failures. New coverage includes the JEV payload heavy-metals path, prevention of provider upgrades over missing evidence, latest inspection and maximum cold-chain aggregation, production feedback authorization, scoped memory evidence requirements, memory revocation, and workflow checkpoint scope checks.
+The post-change test suite passed 262 tests with zero failures. New coverage includes the JEV payload heavy-metals path, prevention of provider upgrades over missing evidence, latest inspection and maximum cold-chain aggregation, production feedback authorization, external purchase quote scoping, provider-unconfigured payment failure, scoped memory evidence requirements, memory revocation, and workflow checkpoint scope checks.
 
 The Alma-style adapter remains a process-local shadow store and is not wired into the production query path. This is appropriate for the current experiment. Its current search behavior requires an exact tenant, product, batch, and agent match for every memory record. Records declared as `tenant` or `product` scope therefore do not yet provide cross-batch or cross-agent sharing. Keep the adapter in shadow mode until the scope semantics and persistence behavior are explicitly defined and tested.
 

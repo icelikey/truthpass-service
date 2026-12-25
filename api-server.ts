@@ -575,13 +575,14 @@ function paymentOrderId(provider: PaymentProvider, batchId: string): string {
   return `TP-${provider.toUpperCase()}-${batchId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function paymentInputFromBody(body: Record<string, unknown>, provider: PaymentProvider, origin: string): { context: Omit<PaymentOrderRecord, "providerOrderId" | "status" | "paymentStatus" | "chainStatus" | "createdAt" | "updatedAt" | "rawStatus">; input: PaymentOrderInput } {
+async function paymentInputFromBody(body: Record<string, unknown>, provider: PaymentProvider, origin: string): Promise<{ context: Omit<PaymentOrderRecord, "providerOrderId" | "status" | "paymentStatus" | "chainStatus" | "createdAt" | "updatedAt" | "rawStatus">; input: PaymentOrderInput }> {
   const batchId = typeof body.batchId === "string" ? body.batchId.trim().toUpperCase() : BATCH_ID;
   const demo = demoBatchFor(batchId);
   const dbBatch = repository.getBatch(batchId);
-  if (!demo && !dbBatch) throw new Error("UNKNOWN_BATCH");
-  const tenantId = isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo";
-  const productId = demo ? (isRiceBatch(batchId) ? "rice-wuchang" : "fish-oil") : (dbBatch?.productId ?? "");
+  const publication = !demo && !dbBatch ? await enterprisePilotStore.findPublishedPublication(batchId) : undefined;
+  if (!demo && !dbBatch && !(publication?.status === "published" && publication.dataMode === "external")) throw new Error("UNKNOWN_BATCH");
+  const tenantId = publication?.tenantId ?? (isRiceBatch(batchId) ? "tenant-rice-demo" : "tenant-fish-oil-demo");
+  const productId = publication?.productId ?? (demo ? (isRiceBatch(batchId) ? "rice-wuchang" : "fish-oil") : (dbBatch?.productId ?? ""));
   if (typeof body.tenantId === "string" && body.tenantId.trim() && body.tenantId.trim() !== tenantId) throw new Error("TENANT_SCOPE_MISMATCH");
   if (typeof body.productId === "string" && body.productId.trim() && body.productId.trim() !== productId) throw new Error("PRODUCT_SCOPE_MISMATCH");
   const orderId = paymentOrderId(provider, batchId);
@@ -6663,7 +6664,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       const origin = `${url.protocol}//${url.host}`;
 
       if (provider === "alipay" && action === "create") {
-        const { context, input } = paymentInputFromBody(body, provider, origin);
+        const { context, input } = await paymentInputFromBody(body, provider, origin);
         const order = createAlipayPagePayForm(input);
         const now = new Date().toISOString();
         const record: PaymentOrderRecord = { ...context, providerOrderId: order.providerOrderId, status: "pending", paymentStatus: "payment_pending", chainStatus: "not_started", createdAt: now, updatedAt: now };
@@ -6703,7 +6704,7 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       }
 
       if (provider === "paypal" && action === "create-order") {
-        const { context, input } = paymentInputFromBody(body, provider, origin);
+        const { context, input } = await paymentInputFromBody(body, provider, origin);
         const order = await createPayPalOrder(input);
         const now = new Date().toISOString();
         const record: PaymentOrderRecord = { ...context, providerOrderId: order.providerOrderId, status: "pending", paymentStatus: "payment_pending", chainStatus: "not_started", createdAt: now, updatedAt: now };
