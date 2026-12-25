@@ -109,3 +109,9 @@ The newer frontend request marks an aborted older request as superseded. The pro
 - The cloud host is running `/home/ubuntu/truthpass/20261225124835` with `truthpass.service` active.
 - The cloud-host SSE also returned OpenCode HTTP 200 with `modelAssisted=true` and `validationStatus=accepted`.
 - The cloud-host Chain 677 endpoint remains `rpcLive=false`. It continues to expose replay/history boundaries without claiming a current receipt.
+
+## Enterprise pilot commerce pass
+
+The enterprise pilot commerce changes are included in commit `d6e0b64e8a2e4c6a24a637b187214e2121cc0304` and were rechecked with 262 passing tests. External batch purchase quotes now preserve the published tenant, product, and `dataMode=external` context. Alipay and PayPal creation fail closed with `provider_unconfigured` when merchant credentials are absent.
+
+The latest Vercel Production deployment is `dpl_D2Eo5q3XnradUsp5N9bwnd1i4Jpz`. The cloud host is running `/home/ubuntu/truthpass/20261225150027`. Both surfaces returned OpenCode HTTP 200 with `modelAssisted=true` and `validationStatus=accepted` after the update.
