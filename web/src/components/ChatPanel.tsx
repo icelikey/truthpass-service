@@ -43,6 +43,21 @@ const RICE_BATCHES = [
 
 type AgentSection = { label: "结论" | "依据" | "不确定" | "下一步"; text: string };
 
+function humanizeConsumerAnswer(text: string): string {
+  return text
+    .replace(/deterministic_verifier/gi, "规则核验结果")
+    .replace(/evidence_card/gi, "这批货的证据卡")
+    .replace(/productionEvidence/gi, "生产记录")
+    .replace(/sourceKinds/gi, "资料来源")
+    .replace(/manufacturer/gi, "生产方")
+    .replace(/observed/gi, "已记录")
+    .replace(/missing/gi, "未登记")
+    .replace(/chain_status/gi, "链上状态")
+    .replace(/anchor_pending/gi, "等待锚定")
+    .replace(/status\s*=\s*review/gi, "状态为待复核")
+    .replace(/\bstatus\s*:\s*review\b/gi, "状态为待复核");
+}
+
 function parseAgentSections(lines: ChatLine[], locale: "zh" | "en" = "zh"): AgentSection[] {
   const content = lines.map((line) => line.text.trim()).filter(Boolean).join(" ");
   if (!content) return [];
@@ -428,7 +443,7 @@ function MessageView({
             {structuredSections.map((section, index) => (
               <section key={`${section.label}-${index}`} className={`agent-answer-section agent-answer-${section.label}`}>
                 <strong>{en ? ({ "结论": "Conclusion", "依据": "Evidence", "不确定": "Uncertain", "下一步": "Next step" }[section.label]) : section.label}</strong>
-                <p>{section.text}</p>
+                <p>{minimal ? humanizeConsumerAnswer(section.text) : section.text}</p>
               </section>
             ))}
           </div>
