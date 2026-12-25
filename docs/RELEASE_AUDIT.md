@@ -100,3 +100,12 @@ At the second audit pass, the current Vercel and cloud-host public endpoints wer
 The rebuilt API on `localhost:4173` returned JSON `200` for health, Agent status, chain status, and the fish-oil batch overview. The stream endpoint returned `200 text/event-stream` and preserved the expected sequence with `traceId=final-smoke-001`, `tenantId=tenant-fish-oil-demo`, `productId=fish-oil`, `batchId=FO-2026-001`, and `dataMode=demo/synthetic`.
 
 The newer frontend request marks an aborted older request as superseded. The production feedback regression covers the missing-token `401` path. A valid-grant `200` path and an explicitly denied-scope `403` path remain useful additions before a real external feedback rollout.
+
+## Final deployment verification
+
+- Vercel Production deployment `dpl_2mRzpHkBLGLFb4DFvWPX4GYAEaHN` is `READY` for commit `fcf4f535d2555acb4983c1520ad4c9518dcc5e98`.
+- `https://truthpass-service.vercel.app` returned HTTP 200 for health, Agent status, chain status, and batch overview.
+- Vercel SSE returned `provider=opencode`, `model=deepseek-v4.1-flash`, `modelAssisted=true`, `providerResponseStatus=200`, `validationStatus=accepted`, and `runtimeStatus=completed`.
+- The cloud host is running `/home/ubuntu/truthpass/20261225124835` with `truthpass.service` active.
+- The cloud-host SSE also returned OpenCode HTTP 200 with `modelAssisted=true` and `validationStatus=accepted`.
+- The cloud-host Chain 677 endpoint remains `rpcLive=false`. It continues to expose replay/history boundaries without claiming a current receipt.
