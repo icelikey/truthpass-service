@@ -892,7 +892,7 @@ export function ChatPanel({
           <img src="/assets/brand-mark.png" alt="" />
         </div>
         <div className="chat-head-text">
-          <strong>{en ? "I check this batch" : "我来查这批货"}</strong>
+          <strong>{en ? "Ask, and I will check" : "你问，我来查"}</strong>
           <small>
             <span className={`status-dot ${!minimal && (runtimeStatus === "provider_unavailable" || runtimeStatus === "rate_limited") ? "offline" : ""}`} title={minimal ? displayRuntimeLabel : runtimeLabel} />
             {displayRuntimeLabel} · {en ? "I show what was found and what is missing" : "查到什么直说，缺什么也直说"}

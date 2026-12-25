@@ -3840,6 +3840,24 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
 .tenant-agent-single .chat-panel { border: 0; box-shadow: none; background: transparent; }
 .tenant-agent-single .chat-quick-minimal { padding-top: 8px; }
 .tenant-agent-prompt-hint { margin: 0 0 8px; color: #b8b0a3; font-size: 13px; line-height: 1.6; }
+/* The consumer path follows the product preview deck. Put the question and
+   answer on the first screen, and keep onboarding and integrations below it. */
+.tenant-agent-single { display: flex; flex-direction: column; }
+.tenant-agent-single > .tenant-panel-head { order: 1; }
+.tenant-agent-single > .tenant-agent-prompt-hint { order: 2; }
+.tenant-agent-single > .chat-panel { order: 3; }
+.tenant-agent-single > .tenant-agent-actions { order: 4; }
+.tenant-agent-single > .tenant-agent-howto { order: 5; }
+.tenant-agent-single > .tenant-agent-proof-guide { order: 6; }
+.tenant-agent-single > .tenant-agent-access { order: 7; }
+.tenant-agent-single > .tenant-agent-howto,
+.tenant-agent-single > .tenant-agent-proof-guide,
+.tenant-agent-single > .tenant-agent-access { margin-top: 16px; }
+.tenant-agent-single > .tenant-agent-howto { border-color: rgba(200,163,106,.22); background: rgba(244,239,228,.035); }
+.tenant-agent-single > .tenant-agent-proof-guide { background: rgba(58,132,111,.055); }
+.tenant-agent-single > .tenant-agent-access { border-color: rgba(200,163,106,.24); }
+.tenant-agent-merchant-link { border: 0; padding-inline: 4px; opacity: .82; }
+.tenant-agent-merchant-link:hover, .tenant-agent-merchant-link:focus-visible { background: transparent; opacity: 1; }
 .tenant-context-drawer .agent-data-flow-rail { margin-top: 16px; }
 .tenant-context-drawer .agent-data-flow-head { border-top: 1px solid rgba(200,163,106,.2); padding-top: 15px; }
 .tenant-context-demo-action { display: flex; align-items: center; gap: 10px; margin-top: 13px; padding-top: 12px; border-top: 1px solid rgba(200,163,106,.16); }

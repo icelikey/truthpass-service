@@ -636,8 +636,25 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
     <main className="tenant-site-main tenant-agent-main">
       <section className="tenant-section-heading tenant-agent-heading"><div><p className="tp-kicker">{zh ? "先查记录，再决定" : "READ THE RECORD FIRST"}</p><h1>{zh ? "把货查清楚，再把钱花明白。" : "Check the goods before you spend."}</h1><p>{zh ? `你只要给我批次号。我会把生产、检测、运输和保存记录查一遍，告诉你有哪条依据、缺哪份资料、下一步该问谁。` : `Give me the batch number. I will check production, testing, delivery, and storage records, then show what is supported, what is missing, and who to ask next.`}</p><form className="tenant-agent-batch-switcher" onSubmit={(event) => { event.preventDefault(); changeBatch(batchDraft); }}><label htmlFor="tenant-agent-batch">{zh ? "当前批次" : "Current batch"}</label><input id="tenant-agent-batch" value={batchDraft} onChange={(event) => setBatchDraft(event.target.value.toUpperCase())} /><button className="tp-red-btn" type="submit">{zh ? "查这一批" : "Inspect"}</button></form></div><span className="tp-demo-ribbon">{agentRibbon}</span></section>
       <section className="tenant-agent-single tenant-panel">
-        <div className="tenant-panel-head"><strong>{zh ? "我来查这批货" : "I check this batch"}</strong><span>{batchId}</span></div>
-        <p className="tenant-agent-prompt-hint">{zh ? "你可以直接问：这鱼油从哪儿来、检测单怎么看、运输中有没有断记录，或者还缺哪份证明。" : "Ask where it came from, how to read the testing, whether delivery records have gaps, or which proof is missing."}</p>
+        <div className="tenant-panel-head"><strong>{zh ? "你问，我来查" : "Ask, and I will check"}</strong><span>{batchId}</span></div>
+        <p className="tenant-agent-prompt-hint">{zh ? "不用学会怎么问。你可以问来源、检测、运输，或者直接问我还缺哪份记录。" : "You do not need the perfect question. Ask about origin, testing, delivery, or what record is still missing."}</p>
+        <ChatPanel
+          onStart={() => { setVerifyState("running"); setStage("searching"); }}
+          onDone={() => { setVerifyState("done"); setStage("evidence_review"); }}
+          onMeta={setAgentMeta}
+          onFlowEvent={handleFlowEvent}
+          onBatch={(id) => { changeBatch(id); }}
+          onPurchasePrepared={() => setStage("purchase_prepared")}
+          onWalletPending={() => setStage("wallet_pending")}
+          onReceiptVerified={() => setStage("receipt_verified")}
+          batchId={batchId}
+          autoQueryBatch={query}
+          autoQueryPrompt={quickPrompt}
+          locale={locale}
+          productLabel={site.product.name}
+          minimal
+        />
+        <div className="tenant-agent-actions"><button type="button" className="tp-paper-btn" onClick={() => setShowContext((value) => !value)}>{showContext ? (zh ? "收起回答依据" : "Hide answer basis") : (zh ? "看我查到的依据" : "See answer basis")} →</button><span>{stage === "receipt_verified" ? (zh ? "购买回执已核验" : "Receipt verified") : (zh ? "想看来源、状态和更新记录时再展开" : "Open sources and status only when needed")}</span></div>
         <section className="tenant-agent-howto" aria-label={zh ? "第一次使用说明" : "How to use TruthPass"}>
           <div className="tenant-agent-howto-title">
             <strong>{zh ? "第一次来，照着三步就能查" : "New here? Start in three steps"}</strong>
@@ -662,23 +679,6 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
           </div>
           <p className="tenant-agent-proof-guide-note">{zh ? "Agent 负责查清和解释，不能替商家、检测机构或监管方承担认证责任。" : "The Agent explains what is recorded. It does not replace a merchant, lab, or regulator."}</p>
         </section>
-        <ChatPanel
-          onStart={() => { setVerifyState("running"); setStage("searching"); }}
-          onDone={() => { setVerifyState("done"); setStage("evidence_review"); }}
-          onMeta={setAgentMeta}
-          onFlowEvent={handleFlowEvent}
-          onBatch={(id) => { changeBatch(id); }}
-          onPurchasePrepared={() => setStage("purchase_prepared")}
-          onWalletPending={() => setStage("wallet_pending")}
-          onReceiptVerified={() => setStage("receipt_verified")}
-          batchId={batchId}
-          autoQueryBatch={query}
-          autoQueryPrompt={quickPrompt}
-          locale={locale}
-          productLabel={site.product.name}
-          minimal
-        />
-        <div className="tenant-agent-actions"><button type="button" className="tp-paper-btn" onClick={() => setShowContext((value) => !value)}>{showContext ? (zh ? "收起回答依据" : "Hide answer basis") : (zh ? "看我查到的依据" : "See answer basis")} →</button><span>{stage === "receipt_verified" ? (zh ? "购买回执已核验" : "Receipt verified") : (zh ? "想看来源、状态和更新记录时再展开" : "Open sources and status only when needed")}</span></div>
         <section className="tenant-agent-access" aria-label={zh ? "我的商品提醒" : "My product watch list"}>
           <div className="tenant-panel-head"><div><strong>{zh ? "我的商品" : "My products"}</strong><small>{zh ? "让它持续盯住你授权的商品批次" : "Keep authorized product batches under watch"}</small><small className="tenant-agent-account-state">{user ? user.email : (!authConfigured && !authLoading ? (zh ? "账号服务尚未接入" : "Account service not configured") : (zh ? "登录后可授权" : "Sign in to authorize"))}</small></div><button type="button" className="tenant-agent-connect-button" aria-expanded={grantOpen} onClick={() => { setGrantOpen((value) => !value); setConnectGuideOpen(true); }}>{grantOpen ? (zh ? "收起连接说明" : "Hide connection guide") : (zh ? "连接我的 Agent" : "Connect my Agent")}</button></div>
           {grantOpen && <div className="tenant-agent-access-body">
