@@ -59,3 +59,32 @@ test("invalid provider output falls back safely", async () => {
   assert.equal(decision.decision, "route_to_rule_verifier");
 });
 
+test("JEV reads heavy metals from the evidence payload", async () => {
+  const state = buildJevState(task, {
+    ...evidence,
+    payload: { heavyMetals: { pb: 0.1, hg: 0.01, cd: 0.02, as: 0.1 } },
+  });
+  assert.equal(state.stateSummary.heavyMetalsPresent, true);
+  const decision = await new DeterministicDecisionGate().decide({ ...state, requestedChecks: [...state.requestedChecks, "heavy_metals"] });
+  assert.equal(decision.missingEvidenceCodes.includes("HEAVY_METALS_NOT_COVERED"), false);
+});
+
+test("a JEV provider cannot upgrade missing evidence to rule verification", async () => {
+  const state = buildJevState(task, { ...evidence, totox: undefined, coldChainGapHours: undefined });
+  const providerDecision = await new DeterministicDecisionGate().decide({ ...state, requestedChecks: state.requestedChecks });
+  const gate = new SafeJevDecisionGate({ provider: {
+    decide: async () => ({
+      ...providerDecision,
+      decision: "route_to_rule_verifier",
+      missingEvidenceCodes: [],
+      conflictCodes: [],
+      nextAction: "run_deterministic_verifier",
+      outputHash: "placeholder",
+    }),
+  } });
+  const decision = await gate.decide(state);
+  assert.equal(decision.decision, "request_more_evidence");
+  assert.ok(decision.missingEvidenceCodes.includes("TOTOX_MISSING"));
+  assert.ok(decision.missingEvidenceCodes.includes("COLD_CHAIN_MISSING"));
+});
+

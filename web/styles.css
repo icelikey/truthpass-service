@@ -2508,6 +2508,31 @@ select:focus-visible,
 .chat-sse-state.unavailable,
 .chat-sse-state.rate-limited,
 .chat-sse-state.provider-diagnostic { color: #e7c58f; }
+.chat-error-card {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(224, 122, 114, .45);
+  border-radius: 10px;
+  background: rgba(91, 38, 39, .28);
+  color: #f2d7d4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.chat-error-card strong { color: #ffb5ad; font-size: 12px; }
+.chat-error-card span { color: #e6c6c2; }
+.chat-error-card button {
+  justify-self: start;
+  border: 1px solid rgba(224, 122, 114, .52);
+  border-radius: 999px;
+  padding: 6px 11px;
+  color: #ffe9e5;
+  background: rgba(224, 122, 114, .16);
+  cursor: pointer;
+  font: inherit;
+}
+.chat-error-card button:hover { background: rgba(224, 122, 114, .28); }
 .chat-provider-run { margin: 7px 0 6px; padding: 8px 10px; border-radius: 8px; font-size: 11px; line-height: 1.5; }
 .chat-provider-run.success { color: #b9ded0; border: 1px solid rgba(90,205,150,.34); background: rgba(22,69,52,.28); }
 .chat-provider-run.billing { color: #f3ca7d; border: 1px solid rgba(220,167,86,.42); background: rgba(66,45,20,.32); }

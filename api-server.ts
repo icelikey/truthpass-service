@@ -4500,6 +4500,43 @@ function feedbackProductionMode(): boolean {
     || process.env.NODE_ENV === "production";
 }
 
+type FeedbackAgentAuthorization = {
+  principal: ConsumerAgentPrincipal;
+  consumerId: string;
+};
+
+/**
+ * Production feedback must be initiated by a real user-bound personal Agent
+ * grant. Demo mode intentionally keeps the legacy synthetic path for local
+ * fixtures, but production never falls back to consumer-demo-001.
+ */
+async function requireFeedbackAgentAuthorization(
+  req: IncomingMessage,
+  batchId: string,
+  productId: string,
+): Promise<{ authorized: true; value: FeedbackAgentAuthorization } | { authorized: false; status: number; body: Record<string, unknown> }> {
+  const enforce = feedbackProductionMode() || process.env.TRUTHPASS_REQUIRE_CONSUMER_AGENT_FEEDBACK_AUTH === "true";
+  if (!enforce) {
+    return { authorized: false, status: 0, body: {} };
+  }
+  const principal = await resolveConsumerAgentPrincipal(req);
+  if (!principal) {
+    return {
+      authorized: false,
+      status: 401,
+      body: { error: "CONSUMER_AGENT_TOKEN_REQUIRED", status: "feedback_agent_auth_required", requiredScope: "feedback.prepare" },
+    };
+  }
+  if (!principal.grant || !consumerAgentGrantAllows(principal.grant, "feedback.prepare", batchId, productId)) {
+    return {
+      authorized: false,
+      status: 403,
+      body: { error: "CONSUMER_AGENT_SCOPE_DENIED", status: "feedback_agent_scope_denied", requiredScope: "feedback.prepare", batchId, productId },
+    };
+  }
+  return { authorized: true, value: { principal, consumerId: principal.userId } };
+}
+
 function normalizedFeedbackTxHash(body: Record<string, unknown>): string {
   const value = typeof body.purchaseTxHash === "string"
     ? body.purchaseTxHash.trim()
@@ -7385,6 +7422,11 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
         sendJson(res, fields.status, { error: fields.error, status: "invalid_feedback" });
         return true;
       }
+      const feedbackAuth = await requireFeedbackAgentAuthorization(req, fields.batchId, isRiceBatch(fields.batchId) ? "rice-wuchang" : "fish-oil");
+      if (!feedbackAuth.authorized && feedbackAuth.status > 0) {
+        sendJson(res, feedbackAuth.status, feedbackAuth.body);
+        return true;
+      }
       const now = new Date();
       const createdAt = now.toISOString();
       const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString();
@@ -7499,6 +7541,11 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
         sendJson(res, fields.status, { error: fields.error, status: "invalid_feedback" });
         return true;
       }
+      const feedbackAuth = await requireFeedbackAgentAuthorization(req, fields.batchId, isRiceBatch(fields.batchId) ? "rice-wuchang" : "fish-oil");
+      if (!feedbackAuth.authorized && feedbackAuth.status > 0) {
+        sendJson(res, feedbackAuth.status, feedbackAuth.body);
+        return true;
+      }
       if (draft) {
         const sameDraft = fields.batchId === draft.batchId
           && fields.purchaseId.toLowerCase() === draft.purchaseId.toLowerCase()
@@ -7542,15 +7589,16 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
         sendJson(res, 422, { error: "contributionTxHash 未在本服务中通过同一 purchaseId 的 receipt 核验", status: "contribution_receipt_unverified", contributionTxHash, explorerUrl: `${BOT_CHAIN_MAINNET.explorerUrl}/tx/${contributionTxHash}` });
         return true;
       }
+      const feedbackConsumerId = feedbackAuth.authorized ? feedbackAuth.value.consumerId : consumerId;
       const consentRecord = await consumers.grantConsent({
-        consumerId,
+        consumerId: feedbackConsumerId,
         batchId: fields.batchId,
         scopes: ["purchase", "packaging", "odor", "storage", "quality-feedback"],
         grantedAt: new Date().toISOString(),
       });
       const purchase = await consumers.recordPurchase({
         purchaseId: fields.purchaseId,
-        consumerId,
+        consumerId: feedbackConsumerId,
         batchId: fields.batchId,
         purchaseProofHash: fields.purchaseTxHash,
         createdAt: new Date().toISOString(),
@@ -7660,15 +7708,23 @@ export async function handleApi(url: URL, req: IncomingMessage, res: ServerRespo
       sendJson(res, 422, { error: "txHash 未在本服务中通过 PurchaseRecorded receipt 核验", status: "purchase_receipt_unverified", txHash, explorerUrl: `${BOT_CHAIN_MAINNET.explorerUrl}/tx/${txHash}` });
       return true;
     }
+    const legacyFeedbackAuth = demoMode
+      ? undefined
+      : await requireFeedbackAgentAuthorization(req, batchId, isRiceBatch(batchId) ? "rice-wuchang" : "fish-oil");
+    if (legacyFeedbackAuth && !legacyFeedbackAuth.authorized && legacyFeedbackAuth.status > 0) {
+      sendJson(res, legacyFeedbackAuth.status, legacyFeedbackAuth.body);
+      return true;
+    }
+    const legacyConsumerId = legacyFeedbackAuth?.authorized ? legacyFeedbackAuth.value.consumerId : consumerId;
     const consentRecord = await consumers.grantConsent({
-      consumerId,
+      consumerId: legacyConsumerId,
       batchId,
       scopes: ["purchase", "packaging", "odor", "storage", "quality-feedback"],
       grantedAt: new Date().toISOString(),
     });
     const freshPurchase = await consumers.recordPurchase({
       purchaseId: demoMode ? undefined : purchaseId,
-      consumerId,
+      consumerId: legacyConsumerId,
       batchId,
       purchaseProofHash: demoMode
         ? createHash("sha256").update("demo-purchase-proof:" + batchId + ":" + Date.now() + ":" + Math.random()).digest("hex")

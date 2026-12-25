@@ -23,6 +23,14 @@ function asEvidenceList(value: ExecutionEvidence | ExecutionEvidence[] | Array<R
   return Array.isArray(value) ? value : [value];
 }
 
+function hasHeavyMetalsEvidence(value: ExecutionEvidence | Record<string, unknown>): boolean {
+  const candidate = value as Record<string, unknown>;
+  if (candidate.heavyMetals !== undefined || candidate.heavyMetalsPresent === true) return true;
+  const payload = candidate.payload;
+  return !!payload && typeof payload === "object" && !Array.isArray(payload)
+    && ("heavyMetals" in (payload as Record<string, unknown>) || (payload as Record<string, unknown>).heavyMetalsPresent === true);
+}
+
 function evidenceRef(value: ExecutionEvidence | Record<string, unknown>, index: number): JevEvidenceRef {
   const eventId = String((value as Record<string, unknown>).eventId ?? (value as ExecutionEvidence).serviceId ?? `evidence-${index + 1}`);
   const kind = String((value as Record<string, unknown>).eventType ?? (value as ExecutionEvidence).serviceId ?? "execution-evidence");
@@ -48,7 +56,7 @@ export function buildJevState(
     peroxidePresent: execution?.peroxideValue !== undefined,
     totoxPresent: execution?.totox !== undefined,
     coldChainPresent: execution?.coldChainGapHours !== undefined,
-    heavyMetalsPresent: entries.some((item) => "heavyMetals" in item || "heavyMetalsPresent" in item),
+    heavyMetalsPresent: entries.some(hasHeavyMetalsEvidence),
     serviceOnline: true,
     signatureValid: entries.every((item) => (item as Partial<ExecutionEvidence>).signatureValid !== false),
     conflictCodes: [],
@@ -131,6 +139,20 @@ function makeDecision(input: JevState, options: { now: Date; modelId: string; mo
   return { ...unsigned, outputHash: outputHash(unsigned) };
 }
 
+const routeRank: Record<JevDecision["decision"], number> = {
+  route_to_rule_verifier: 0,
+  request_more_evidence: 1,
+  route_to_recheck: 2,
+  reject_evidence: 3,
+};
+
+function nextActionForDecision(decision: JevDecision["decision"]): JevDecision["nextAction"] {
+  if (decision === "route_to_rule_verifier") return "run_deterministic_verifier";
+  if (decision === "request_more_evidence") return "collect_evidence";
+  if (decision === "route_to_recheck") return "run_recheck";
+  return "stop";
+}
+
 /** Deterministic fallback: safe even when JEV is unreachable. */
 export class DeterministicDecisionGate implements DecisionGate {
   private readonly now: () => Date;
@@ -196,17 +218,34 @@ export class SafeJevDecisionGate implements DecisionGate {
       const unsigned = { ...decision } as Partial<JevDecision>;
       delete unsigned.outputHash;
       if (decision.outputHash !== outputHash(unsigned as Omit<JevDecision, "outputHash">)) return this.fallback.decide(input);
-      if (decision.confidence < this.options.minConfidence && decision.decision === "route_to_rule_verifier") {
+      // Code-owned evidence state is authoritative. A provider may be stricter,
+      // but it can never upgrade missing or conflicting evidence to a pass.
+      const deterministic = await this.fallback.decide(input);
+      const safeRoute = routeRank[decision.decision] >= routeRank[deterministic.decision]
+        ? decision.decision
+        : deterministic.decision;
+      const mergedMissing = [...new Set([...deterministic.missingEvidenceCodes, ...decision.missingEvidenceCodes])];
+      const mergedConflicts = [...new Set([...deterministic.conflictCodes, ...decision.conflictCodes])];
+      const mergedDecision: Omit<JevDecision, "outputHash"> = {
+        ...decision,
+        decision: safeRoute,
+        confidence: Math.min(decision.confidence, deterministic.confidence),
+        missingEvidenceCodes: mergedMissing,
+        conflictCodes: mergedConflicts,
+        nextAction: nextActionForDecision(safeRoute),
+        modelAssisted: true,
+      };
+      if (decision.confidence < this.options.minConfidence && safeRoute === "route_to_rule_verifier") {
         const downgraded: Omit<JevDecision, "outputHash"> = {
-          ...decision,
+          ...mergedDecision,
           decision: "route_to_recheck",
-          conflictCodes: [...new Set([...decision.conflictCodes, "JEV_LOW_CONFIDENCE"])],
+          conflictCodes: [...new Set([...mergedConflicts, "JEV_LOW_CONFIDENCE"])],
           nextAction: "run_recheck",
           modelAssisted: true,
         };
         return { ...downgraded, outputHash: outputHash(downgraded) };
       }
-      return { ...decision, schemaVersion: JEV_SCHEMA_VERSION, modelAssisted: true };
+      return { ...mergedDecision, outputHash: outputHash(mergedDecision), schemaVersion: JEV_SCHEMA_VERSION, modelAssisted: true };
     } catch {
       return this.fallback.decide(input);
     } finally {

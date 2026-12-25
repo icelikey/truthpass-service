@@ -34,6 +34,26 @@ function recordsOfKind(records: EnterpriseEvidenceRecord[], kind: EvidenceKind):
   return records.filter((record) => record.status === "submitted" && record.kind === kind);
 }
 
+function occurredAtMillis(record: EnterpriseEvidenceRecord): number {
+  const parsed = Date.parse(record.occurredAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Inspection values use the latest submitted report. This keeps a correction
+ * or replacement report authoritative while retaining every contributing
+ * evidence id in the response. Cold-chain gaps use the maximum observed gap,
+ * because one unlogged interval is enough to require review.
+ */
+function latestRecord(records: EnterpriseEvidenceRecord[]): EnterpriseEvidenceRecord | undefined {
+  return [...records].sort((a, b) => occurredAtMillis(b) - occurredAtMillis(a) || b.evidenceId.localeCompare(a.evidenceId))[0];
+}
+
+function maxNumericValue(records: EnterpriseEvidenceRecord[], keys: string[]): number | undefined {
+  const values = records.map((record) => payloadValue(record, keys)).filter((value): value is number => value !== undefined);
+  return values.length ? Math.max(...values) : undefined;
+}
+
 /**
  * Evaluate the fish-oil quality policy using only explicitly registered
  * inspection and cold-chain values. Missing values remain missing and never
@@ -43,8 +63,7 @@ export function evaluateFishOilQuality(records: EnterpriseEvidenceRecord[]): Fis
   const policy = getPolicySnapshot("fish-oil-quality", "v1");
   const inspections = recordsOfKind(records, "inspection");
   const coldChains = recordsOfKind(records, "cold_chain");
-  const inspection = inspections[0];
-  const coldChain = coldChains[0];
+  const inspection = latestRecord(inspections);
   const checks: FishOilQualityCheck[] = [];
   const metric = (
     code: FishOilQualityCheck["code"],
@@ -68,7 +87,7 @@ export function evaluateFishOilQuality(records: EnterpriseEvidenceRecord[]): Fis
   metric("totox", payloadValue(inspection, ["totox"]), inspections.map((record) => record.evidenceId),
     (value) => value <= policy.thresholds.maxTotox,
     (value) => `TOTOX ${value}（规则上限 ${policy.thresholds.maxTotox}）。`);
-  metric("cold_chain", payloadValue(coldChain, ["coldChainGapHours", "maxGapHours", "gapHours"]), coldChains.map((record) => record.evidenceId),
+  metric("cold_chain", maxNumericValue(coldChains, ["coldChainGapHours", "maxGapHours", "gapHours"]), coldChains.map((record) => record.evidenceId),
     (value) => value <= policy.thresholds.maxLogisticsGapHours,
     (value) => `冷链异常 ${value} 小时（规则上限 ${policy.thresholds.maxLogisticsGapHours} 小时）。`);
 

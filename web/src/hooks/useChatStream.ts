@@ -10,6 +10,7 @@ export interface ChatMessage {
   error?: string;
   recommendations?: RecommendItem[];
   order?: OrderCard;
+  request?: { question: string; batchId: string | null; locale: "zh" | "en" };
   meta?: Pick<
     ChatEvent,
     | "agentMode"
@@ -71,6 +72,7 @@ const nextId = () => `m-${++seq}`;
 export function useChatStream() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const activeAgentIdRef = useRef<string | null>(null);
 
   const patch = useCallback((id: string, updater: (m: ChatMessage) => ChatMessage) => {
     setMessages((prev) => prev.map((m) => (m.id === id ? updater(m) : m)));
@@ -95,15 +97,37 @@ export function useChatStream() {
       const text = question.trim();
       if (!text) return;
 
+      const supersededAgentId = activeAgentIdRef.current;
       abortRef.current?.abort();
+      if (supersededAgentId) {
+        patch(supersededAgentId, (m) => ({
+          ...m,
+          done: true,
+          error: locale === "en" ? "This search was replaced by a newer question." : "这次查找已被新的问题替代。",
+          meta: { ...m.meta, runtimeStatus: "unavailable", validationStatus: "fallback", fallbackApplied: true },
+        }));
+      }
       const controller = new AbortController();
       abortRef.current = controller;
 
       const showUserMessage = options?.showUserMessage !== false;
       const userMsg: ChatMessage = { id: nextId(), role: "user", lines: [{ cls: "plain", text }], done: true };
       const agentId = nextId();
-      const agentMsg: ChatMessage = { id: agentId, role: "agent", lines: [], done: false };
+      const agentMsg: ChatMessage = {
+        id: agentId,
+        role: "agent",
+        lines: [],
+        done: false,
+        request: { question: text, batchId, locale },
+      };
+      activeAgentIdRef.current = agentId;
       setMessages((prev) => [...prev, ...(showUserMessage ? [userMsg] : []), agentMsg]);
+
+      let timedOut = false;
+      const timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 25_000);
 
       try {
         await postChat(
@@ -164,15 +188,18 @@ export function useChatStream() {
           locale,
         );
       } catch {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted || timedOut) {
           patch(agentId, (m) => ({
             ...m,
             done: true,
+            error: locale === "en"
+              ? (timedOut ? "The record search timed out. You can retry, or open the latest registered evidence." : "The record search is temporarily unavailable. You can retry in a moment.")
+              : (timedOut ? "这次查记录超时了。你可以重试，或先打开最近一次已登记的依据。" : "暂时没有连上查验服务。你可以稍后重试。"),
             lines: [{
               cls: "disclaimer",
               text: locale === "en"
-                ? "I could not read the live record just now, so I will not make a claim. Please try again in a moment or open the answer basis."
-                : "在线资料暂时没有读回来，我先不替你下结论。请稍后再试，也可以展开“回答依据”查看当前已登记信息。",
+                ? "No new claim was made because the registered record was not fully read."
+                : "这次没有完整读回登记资料，所以我先不替你下结论。",
             }],
             meta: {
               ...m.meta,
@@ -185,6 +212,9 @@ export function useChatStream() {
             },
           }));
         }
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (activeAgentIdRef.current === agentId) activeAgentIdRef.current = null;
       }
     },
     [patch],

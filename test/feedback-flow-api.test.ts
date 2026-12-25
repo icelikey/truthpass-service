@@ -60,6 +60,35 @@ test("feedback prepare only creates a pending payload and confirm fails without 
   });
 });
 
+test("production feedback requires a user-bound personal Agent grant", async () => {
+  const before = process.env.TRUTHPASS_FEEDBACK_MODE;
+  process.env.TRUTHPASS_FEEDBACK_MODE = "production";
+  try {
+    await withServer(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/feedback/prepare`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          batchId: "FO-2026-001",
+          purchaseId,
+          purchaseTxHash,
+          rating: 4,
+          categories: ["包装完好"],
+          consent: true,
+          purchaseConfirmed: true,
+          dataMode: "external",
+        }),
+      });
+      const result = await response.json() as Record<string, any>;
+      assert.equal(response.status, 401);
+      assert.equal(result.status, "feedback_agent_auth_required");
+      assert.equal(result.requiredScope, "feedback.prepare");
+    });
+  } finally {
+    if (before === undefined) delete process.env.TRUTHPASS_FEEDBACK_MODE; else process.env.TRUTHPASS_FEEDBACK_MODE = before;
+  }
+});
+
 test("legacy feedback endpoint rejects an external submission without a verified receipt", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({

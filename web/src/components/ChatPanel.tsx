@@ -240,6 +240,7 @@ function MessageView({
   onOrder,
   onAnchorOrder,
   onHandoff,
+  onRetry,
   txBusy,
   walletReady,
   locale = "zh",
@@ -249,6 +250,7 @@ function MessageView({
   onOrder: (item: RecommendItem) => void;
   onAnchorOrder: (order: OrderCard) => void;
   onHandoff: () => void;
+  onRetry: (message: ChatMessage) => void;
   txBusy: boolean;
   walletReady: boolean;
   locale?: "zh" | "en";
@@ -499,7 +501,15 @@ function MessageView({
             </button>
           </div>
         )}
-        {message.error && <div className="disclaimer">{message.error}</div>}
+        {message.error && (
+          <div className="chat-error-card" role="alert">
+            <strong>{en ? "This search did not finish" : "这次查找没有完成"}</strong>
+            <span>{message.error}</span>
+            <button type="button" onClick={() => onRetry(message)}>
+              {en ? "Retry" : "重新查一次"}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -608,6 +618,11 @@ export function ChatPanel({
     } else {
       await ask(question, "", onFlowEvent, locale, { showUserMessage });
     }
+  };
+
+  const retryMessage = (message: ChatMessage) => {
+    if (!message.request || busy) return;
+    void runVerify(message.request.question, message.request.batchId ?? undefined, true);
   };
 
   useEffect(() => {
@@ -883,6 +898,7 @@ export function ChatPanel({
             onOrder={handleOrder}
             onAnchorOrder={handleAnchorOrder}
             onHandoff={handleHandoff}
+            onRetry={retryMessage}
             txBusy={txBusy}
             walletReady={walletReady}
             locale={locale}
