@@ -3766,6 +3766,8 @@ button.merchant-batch-table-row:hover, button.merchant-batch-table-row:focus-vis
 .tenant-site-header nav a:hover, .tenant-site-header nav a.active { color: #f4efe4; background: rgba(184,58,45,.22); }
 .tenant-agent-home-link { flex: 0 0 auto; padding: 8px 10px; border: 1px solid rgba(200,163,106,.38); border-radius: 4px; color: #d9c18a; font-size: 12px; text-decoration: none; white-space: nowrap; }
 .tenant-agent-home-link:hover, .tenant-agent-home-link:focus-visible { color: #fff0c8; border-color: rgba(241,211,143,.8); outline: none; }
+.tenant-agent-merchant-link { flex: 0 0 auto; padding: 8px 10px; border: 1px solid rgba(91,184,163,.42); border-radius: 4px; color: #9bd7c6; font-size: 12px; text-decoration: none; white-space: nowrap; }
+.tenant-agent-merchant-link:hover, .tenant-agent-merchant-link:focus-visible { color: #d7fff1; border-color: rgba(139,224,197,.85); background: rgba(58,132,111,.18); outline: none; }
 .tenant-nav-more { position: relative; flex: 0 0 auto; }
 .tenant-nav-more summary { list-style: none; cursor: pointer; padding: 9px 12px; border: 1px solid rgba(200,163,106,.4); border-radius: 4px; color: #aaa398; font-size: 12px; white-space: nowrap; }
 .tenant-nav-more summary::-webkit-details-marker { display: none; }

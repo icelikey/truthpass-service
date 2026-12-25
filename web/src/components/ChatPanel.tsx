@@ -184,8 +184,33 @@ function streamStageMeta(message: ChatMessage): { current?: AgentStreamStage; hi
 }
 
 function stageStatusLabel(status: string | undefined, en: boolean): string {
-  if (en) return status === "active" ? "searching" : status === "fallback" ? "using current records" : status === "unavailable" ? "not available" : "done";
-  return status === "active" ? "正在查" : status === "fallback" ? "改用现有记录" : status === "unavailable" ? "暂时没查到" : "已完成";
+  if (en) {
+    if (status === "active") return "searching";
+    if (status === "fallback") return "using current records";
+    if (status === "unavailable") return "not available";
+    if (status === "review" || status === "request_more_evidence") return "needs more records";
+    if (status === "accepted" || status === "completed" || status === "checked" || status === "route_to_rule_verifier") return "checked";
+    return "done";
+  }
+  if (status === "active") return "正在查";
+  if (status === "fallback") return "改用现有记录";
+  if (status === "unavailable") return "暂时没查到";
+  if (status === "review" || status === "request_more_evidence") return "资料待补齐";
+  if (status === "accepted" || status === "completed" || status === "checked" || status === "route_to_rule_verifier") return "已核对";
+  return "已完成";
+}
+
+function stageDetailLabel(detail: string | undefined, en: boolean): string | undefined {
+  if (!detail) return undefined;
+  const labels: Record<string, [string, string]> = {
+    review: ["资料待补齐", "needs more records"],
+    request_more_evidence: ["需要补证", "needs more evidence"],
+    route_to_rule_verifier: ["交给规则核对", "sent to rule checks"],
+    deterministic_fallback: ["按登记资料回答", "using registered records"],
+    checked: ["已核对", "checked"],
+    not_run: ["尚未运行", "not run"],
+  };
+  return labels[detail]?.[en ? 1 : 0] ?? detail;
 }
 
 function answerValidationMeta(message: ChatMessage): {
@@ -245,6 +270,7 @@ function MessageView({
   walletReady,
   locale = "zh",
   minimal = false,
+  isLatest = false,
 }: {
   message: ChatMessage;
   onOrder: (item: RecommendItem) => void;
@@ -255,6 +281,7 @@ function MessageView({
   walletReady: boolean;
   locale?: "zh" | "en";
   minimal?: boolean;
+  isLatest?: boolean;
 }) {
   if (message.role === "user") {
     return (
@@ -341,18 +368,19 @@ function MessageView({
         <div className="chat-sse-state loading" role="status">{en ? "Still checking the record…" : "还在核对当前资料…"}</div>
       )}
       {stream.history.length > 0 && (
-        <details className={`chat-stage-details${minimal ? " compact" : ""}${message.done ? " is-complete" : ""}`} open>
+        <details className={`chat-stage-details${minimal ? " compact" : ""}${message.done ? " is-complete" : ""}`} open={isLatest || !message.done}>
           <summary>{en ? "How I checked it" : "我怎样查到的"} · {message.done ? (en ? "done" : "查完了") : (en ? "searching" : "正在查")}{searchSummary ? ` · ${searchSummary}` : ""}</summary>
           <div className="chat-stage-rail" role="status" aria-live="polite">
             {stream.history.map((stage, index) => {
               const rawMeta = message.meta as (ChatMessage["meta"] & { stageStatuses?: Record<string, string>; stageDetails?: Record<string, string> }) | undefined;
               const status = rawMeta?.stageStatuses?.[stage];
-              const detail = rawMeta?.stageDetails?.[stage];
+              const detail = stageDetailLabel(rawMeta?.stageDetails?.[stage], en);
+              const stageStatus = String(status ?? "");
               return (
-                <span key={`${stage}-${index}`} className={stage === stream.current && !message.done ? "active" : status === "fallback" || status === "unavailable" ? "fallback" : "completed"}>
-                  <i>{status === "completed" && message.done ? "✓" : index + 1}</i>
+                <span key={`${stage}-${index}`} className={stage === stream.current && !message.done ? "active" : stageStatus === "fallback" || stageStatus === "unavailable" || stageStatus === "review" || stageStatus === "request_more_evidence" ? "fallback" : "completed"}>
+                  <i>{stageStatus === "completed" && message.done ? "✓" : index + 1}</i>
                   <b>{en ? stage.replaceAll("_", " ") : STREAM_STAGE_LABELS[stage]}</b>
-                  <small>{stageStatusLabel(status, en)}{detail ? ` · ${detail}` : ""}</small>
+                  <small>{stageStatusLabel(stageStatus, en)}{detail ? ` · ${detail}` : ""}</small>
                 </span>
               );
             })}
@@ -891,7 +919,9 @@ export function ChatPanel({
             </div>}
           </div>
         </div>
-        {messages.map((message) => (
+        {messages.map((message) => {
+          const latestAgentMessageId = [...messages].reverse().find((candidate) => candidate.role === "agent")?.id;
+          return (
           <MessageView
             key={message.id}
             message={message}
@@ -903,8 +933,10 @@ export function ChatPanel({
             walletReady={walletReady}
             locale={locale}
             minimal={minimal}
+            isLatest={message.role === "agent" && message.id === latestAgentMessageId}
           />
-        ))}
+          );
+        })}
       </div>
 
       <div className={`chat-quick ${minimal ? "chat-quick-minimal" : ""}`}>

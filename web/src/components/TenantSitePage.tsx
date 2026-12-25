@@ -75,7 +75,10 @@ function SiteHeader({ site, view, locale }: { site: TenantSiteConfig; view: Tena
           </div>
         </details>
       )}
-      {isAgentConsumerView && <a className="tenant-agent-home-link" href={localizedSiteRoute(site, "home", locale, batchId)}>{zh ? "商品页" : "Product page"}</a>}
+      {isAgentConsumerView && <>
+        <a className="tenant-agent-home-link" href={localizedSiteRoute(site, "home", locale, batchId)}>{zh ? "商品页" : "Product page"}</a>
+        <a className="tenant-agent-merchant-link" href={localizedSiteRoute(site, "merchant", locale, batchId)}>{zh ? "我是商家" : "For businesses"}</a>
+      </>}
       {site.locale.supported.includes(alternateLocale) && <a className="tenant-language-link" href={localeHref}>{zh ? "EN" : "中文"}</a>}
       <a className="tenant-auth-link" href={`${zh ? "/" : "/en"}?view=consumer&auth=1&batch=${encodeURIComponent(batchId)}`}>{zh ? "登录 / 注册" : "Sign in"}</a>
       {!isAgentConsumerView && <a className="tenant-back-link" href={`${zh ? "/" : "/en"}?view=consumer&batch=${encodeURIComponent(batchId)}`}>{zh ? "回到 TruthPass" : "Back to TruthPass"}</a>}
@@ -631,7 +634,7 @@ function TenantAgent({ site, locale }: { site: TenantSiteConfig; locale: "zh" | 
   }, [appendFlowEvent, batchId, locale, site.product.demoMode]);
   return (
     <main className="tenant-site-main tenant-agent-main">
-      <section className="tenant-section-heading tenant-agent-heading"><div><p className="tp-kicker">{zh ? "先看记录，再决定" : "READ THE RECORD FIRST"}</p><h1>{zh ? "这件货，谁做的？怎么检的？路上有没有断记录？" : "Who made it? How was it tested? Did the record break on the way?"}</h1><p>{zh ? `把包装上的批次号给我，我去找生产、检测、运输和保存记录。查到什么直说，缺什么也直说。` : `Give me the batch number. I will find production, testing, delivery, and storage records, then tell you what is supported and what is missing.`}</p><form className="tenant-agent-batch-switcher" onSubmit={(event) => { event.preventDefault(); changeBatch(batchDraft); }}><label htmlFor="tenant-agent-batch">{zh ? "当前批次" : "Current batch"}</label><input id="tenant-agent-batch" value={batchDraft} onChange={(event) => setBatchDraft(event.target.value.toUpperCase())} /><button className="tp-red-btn" type="submit">{zh ? "换一批" : "Switch"}</button></form></div><span className="tp-demo-ribbon">{agentRibbon}</span></section>
+      <section className="tenant-section-heading tenant-agent-heading"><div><p className="tp-kicker">{zh ? "先查记录，再决定" : "READ THE RECORD FIRST"}</p><h1>{zh ? "把货查清楚，再把钱花明白。" : "Check the goods before you spend."}</h1><p>{zh ? `你只要给我批次号。我会把生产、检测、运输和保存记录查一遍，告诉你有哪条依据、缺哪份资料、下一步该问谁。` : `Give me the batch number. I will check production, testing, delivery, and storage records, then show what is supported, what is missing, and who to ask next.`}</p><form className="tenant-agent-batch-switcher" onSubmit={(event) => { event.preventDefault(); changeBatch(batchDraft); }}><label htmlFor="tenant-agent-batch">{zh ? "当前批次" : "Current batch"}</label><input id="tenant-agent-batch" value={batchDraft} onChange={(event) => setBatchDraft(event.target.value.toUpperCase())} /><button className="tp-red-btn" type="submit">{zh ? "查这一批" : "Inspect"}</button></form></div><span className="tp-demo-ribbon">{agentRibbon}</span></section>
       <section className="tenant-agent-single tenant-panel">
         <div className="tenant-panel-head"><strong>{zh ? "我来查这批货" : "I check this batch"}</strong><span>{batchId}</span></div>
         <p className="tenant-agent-prompt-hint">{zh ? "你可以直接问：这鱼油从哪儿来、检测单怎么看、运输中有没有断记录，或者还缺哪份证明。" : "Ask where it came from, how to read the testing, whether delivery records have gaps, or which proof is missing."}</p>

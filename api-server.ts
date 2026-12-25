@@ -4194,7 +4194,12 @@ async function runUnifiedAgentQuery(batchId: string, question: string, traceId: 
     batchId,
     query: question,
   });
-  const chainContext = isChainStatusQuestion(question) ? await buildChainQueryContext(batchId) : undefined;
+  // Keep the batch answer and the overview on the same chain context. A user
+  // should not see Chain 677 in the evidence card and then receive an answer
+  // that says the chain was not queried simply because the question did not
+  // contain the word “链”. The context still distinguishes RPC reachability,
+  // historical replay, anchor_pending, and a current receipt.
+  const chainContext = await buildChainQueryContext(batchId);
   const reply = await demoConsumerChat(batchId, batch, question, chainContext, locale, retrieval);
   const lifecycle = lifecyclePublicView(batchId);
   const status = reply.status ?? "deterministic_fallback";
